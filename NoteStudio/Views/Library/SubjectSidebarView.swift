@@ -39,108 +39,22 @@ struct SubjectSidebarView: View {
         subjects.filter { $0.divider == nil }
     }
 
+    private var listSelection: Binding<LibraryFilter?> {
+        Binding(
+            get: { selection },
+            set: { newValue in
+                if let newValue {
+                    selection = newValue
+                }
+            }
+        )
+    }
+
     var body: some View {
-        List(selection: $selection) {
-            Section("Library") {
-                sidebarRow(title: "All Notes", icon: "tray.full", count: activeNotes.count, filter: .allNotes)
-                sidebarRow(title: "Recents", icon: "clock", count: min(activeNotes.count, 15), filter: .recents)
-                sidebarRow(title: "Favorites", icon: "star.fill", tint: .yellow, count: activeNotes.filter(\.isFavorite).count, filter: .favorites)
-                sidebarRow(title: "Unfiled", icon: "doc", count: activeNotes.filter { $0.subject == nil }.count, filter: .unfiled)
-                sidebarRow(title: "Trash", icon: "trash", tint: .red, count: trashedNotes.count, filter: .trash)
-            }
-
-            Section {
-                ForEach(ungroupedSubjects) { subject in
-                    subjectRow(subject)
-                }
-
-                ForEach(dividers) { divider in
-                    DisclosureGroup(
-                        isExpanded: Binding(
-                            get: { divider.isExpanded },
-                            set: { divider.isExpanded = $0; try? modelContext.save() }
-                        )
-                    ) {
-                        ForEach(divider.subjects.sorted { $0.sortOrder < $1.sortOrder }) { subject in
-                            subjectRow(subject)
-                        }
-                    } label: {
-                        Label(divider.name, systemImage: "rectangle.stack")
-                            .font(.subheadline.weight(.semibold))
-                            .contextMenu {
-                                Button {
-                                    newSubjectTargetDivider = divider
-                                    showNewSubjectSheet = true
-                                } label: {
-                                    Label("Add Subject Here", systemImage: "folder.badge.plus")
-                                }
-                                Button(role: .destructive) {
-                                    deleteDivider(divider)
-                                } label: {
-                                    Label("Delete Divider", systemImage: "trash")
-                                }
-                            }
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("Subjects")
-                    Spacer()
-                    Menu {
-                        Button {
-                            newSubjectTargetDivider = nil
-                            showNewSubjectSheet = true
-                        } label: {
-                            Label("New Subject", systemImage: "folder.badge.plus")
-                        }
-                        Button {
-                            showNewDividerSheet = true
-                        } label: {
-                            Label("New Divider", systemImage: "rectangle.stack.badge.plus")
-                        }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                }
-            }
-
-            Section {
-                ForEach(tags) { tag in
-                    Label {
-                        HStack {
-                            Text("#\(tag.name)")
-                            Spacer()
-                            Text("\(tag.notes.filter { !$0.isTrashed }.count)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "tag.fill")
-                            .foregroundStyle(Color(hex: tag.colorHex))
-                    }
-                    .tag(LibraryFilter.tag(tag.id))
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            modelContext.delete(tag)
-                            try? modelContext.save()
-                            if selection == .tag(tag.id) { selection = .allNotes }
-                        } label: {
-                            Label("Delete Tag", systemImage: "trash")
-                        }
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("Tags")
-                    Spacer()
-                    Button {
-                        newTagName = ""
-                        showNewTagAlert = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                }
-            }
+        List(selection: listSelection) {
+            librarySection
+            subjectsSection
+            tagsSection
         }
         .navigationTitle("NoteStudio")
         .toolbar {
@@ -169,6 +83,127 @@ struct SubjectSidebarView: View {
                 try? modelContext.save()
             }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private var librarySection: some View {
+        Section("Library") {
+            sidebarRow(title: "All Notes", icon: "tray.full", count: activeNotes.count, filter: .allNotes)
+            sidebarRow(title: "Recents", icon: "clock", count: min(activeNotes.count, 15), filter: .recents)
+            sidebarRow(title: "Favorites", icon: "star.fill", tint: .yellow, count: activeNotes.filter(\.isFavorite).count, filter: .favorites)
+            sidebarRow(title: "Unfiled", icon: "doc", count: activeNotes.filter { $0.subject == nil }.count, filter: .unfiled)
+            sidebarRow(title: "Trash", icon: "trash", tint: .red, count: trashedNotes.count, filter: .trash)
+        }
+    }
+
+    @ViewBuilder
+    private var subjectsSection: some View {
+        Section {
+            ForEach(ungroupedSubjects) { subject in
+                subjectRow(subject)
+            }
+            ForEach(dividers) { divider in
+                dividerRow(divider)
+            }
+        } header: {
+            HStack {
+                Text("Subjects")
+                Spacer()
+                Menu {
+                    Button {
+                        newSubjectTargetDivider = nil
+                        showNewSubjectSheet = true
+                    } label: {
+                        Label("New Subject", systemImage: "folder.badge.plus")
+                    }
+                    Button {
+                        showNewDividerSheet = true
+                    } label: {
+                        Label("New Divider", systemImage: "rectangle.stack.badge.plus")
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func dividerRow(_ divider: NoteDivider) -> some View {
+        let sortedSubjects = divider.subjects.sorted { $0.sortOrder < $1.sortOrder }
+        DisclosureGroup(
+            isExpanded: Binding(
+                get: { divider.isExpanded },
+                set: { divider.isExpanded = $0; try? modelContext.save() }
+            )
+        ) {
+            ForEach(sortedSubjects) { subject in
+                subjectRow(subject)
+            }
+        } label: {
+            Label(divider.name, systemImage: "rectangle.stack")
+                .font(.subheadline.weight(.semibold))
+                .contextMenu {
+                    Button {
+                        newSubjectTargetDivider = divider
+                        showNewSubjectSheet = true
+                    } label: {
+                        Label("Add Subject Here", systemImage: "folder.badge.plus")
+                    }
+                    Button(role: .destructive) {
+                        deleteDivider(divider)
+                    } label: {
+                        Label("Delete Divider", systemImage: "trash")
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var tagsSection: some View {
+        Section {
+            ForEach(tags) { tag in
+                tagRow(tag)
+            }
+        } header: {
+            HStack {
+                Text("Tags")
+                Spacer()
+                Button {
+                    newTagName = ""
+                    showNewTagAlert = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tagRow(_ tag: NoteTag) -> some View {
+        let activeCount = tag.notes.filter { !$0.isTrashed }.count
+        Label {
+            HStack {
+                Text("#\(tag.name)")
+                Spacer()
+                Text("\(activeCount)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: "tag.fill")
+                .foregroundStyle(Color(hex: tag.colorHex))
+        }
+        .tag(LibraryFilter.tag(tag.id))
+        .contextMenu {
+            Button(role: .destructive) {
+                modelContext.delete(tag)
+                try? modelContext.save()
+                if selection == .tag(tag.id) { selection = .allNotes }
+            } label: {
+                Label("Delete Tag", systemImage: "trash")
+            }
         }
     }
 
