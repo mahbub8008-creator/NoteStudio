@@ -1,0 +1,128 @@
+import PencilKit
+import SwiftData
+import XCTest
+@testable import NoteStudio
+
+final class NoteFileStoreTests: XCTestCase {
+    private var tempRoot: URL!
+    private var store: NoteFileStore!
+
+    override func setUpWithError() throws {
+        tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NoteFileStoreTests_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        store = NoteFileStore(rootURL: tempRoot)
+    }
+
+    override func tearDownWithError() throws {
+        if let tempRoot {
+            try? FileManager.default.removeItem(at: tempRoot)
+        }
+    }
+
+    func testDrawingAndOverlaysRoundTrip() throws {
+        let noteID = UUID()
+        let pageID = UUID()
+
+        let ink = PKInk(.pen, color: .systemBlue)
+        let pts = [
+            PKStrokePoint(location: CGPoint(x: 10, y: 10), timeOffset: 0, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2),
+            PKStrokePoint(location: CGPoint(x: 120, y: 80), timeOffset: 0.1, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        ]
+        let stroke = PKStroke(ink: ink, path: PKStrokePath(controlPoints: pts, creationDate: Date()))
+        let drawing = PKDrawing(strokes: [stroke])
+
+        try store.saveDrawing(drawing, noteID: noteID, pageID: pageID)
+        let loadedDrawing = store.loadDrawing(noteID: noteID, pageID: pageID)
+        XCTAssertEqual(loadedDrawing.strokes.count, 1)
+
+        let payload = PageOverlaysPayload(
+            textBoxes: [
+                TextBoxOverlay(
+                    frame: CodableRect(x: 20, y: 30, width: 200, height: 90),
+                    text: "Hello NoteStudio",
+                    listStyle: .checklist,
+                    checklistItems: [ChecklistEntry(text: "Verify persistence", isChecked: true)]
+                )
+            ],
+            stickyNotes: [
+                StickyNoteOverlay(frame: CodableRect(x: 50, y: 140, width: 180, height: 150), title: "Reminder", body: "Test body")
+            ],
+            tapeStrips: [
+                TapeStripOverlay(frame: CodableRect(x: 10, y: 300, width: 120, height: 24), colorHex: "#F59E0B", pattern: .striped, isRevealed: false)
+            ]
+        )
+        try store.saveOverlays(payload, noteID: noteID, pageID: pageID)
+        let loadedPayload = store.loadOverlays(noteID: noteID, pageID: pageID)
+        XCTAssertEqual(loadedPayload, payload)
+    }
+
+    func testSimpleZipArchiveRoundTrip() throws {
+        let srcDir = tempRoot.appendingPathComponent("zip_src", isDirectory: true)
+        let nestedDir = srcDir.appendingPathComponent("sub/folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+
+        let textData = Data("NoteStudio ZIP test payload repeated repeated repeated".utf8)
+        let binaryData = Data((0..<256).map { UInt8($0) })
+        try textData.write(to: srcDir.appendingPathComponent("hello.txt"))
+        try binaryData.write(to: nestedDir.appendingPathComponent("bytes.bin"))
+
+        let zipURL = tempRoot.appendingPathComponent("archive.zip")
+        try SimpleZipArchive.createZip(fromDirectory: srcDir, to: zipURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: zipURL.path))
+
+        let dstDir = tempRoot.appendingPathComponent("zip_dst", isDirectory: true)
+        try SimpleZipArchive.extractZip(at: zipURL, to: dstDir)
+
+        XCTAssertEqual(try Data(contentsOf: dstDir.appendingPathComponent("hello.txt")), textData)
+        XCTAssertEqual(try Data(contentsOf: dstDir.appendingPathComponent("sub/folder/bytes.bin")), binaryData)
+    }
+
+    @MainActor
+    func testLibraryBackupAndRestoreRoundTrip() throws {
+        let schema = Schema([NoteDivider.self, SubjectFolder.self, NoteTag.self, NoteDocument.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        let divider = NoteDivider(name: "Semester 1", sortOrder: 0)
+        let subject = SubjectFolder(name: "Physics", colorHex: "#3B6EF6", iconName: "atom", sortOrder: 0, divider: divider)
+        let tag = NoteTag(name: "Exam", colorHex: "#10B981")
+        let note = NoteDocument(title: "Kinematics", kind: .blank, template: .gridSmall, theme: .cream, subject: subject)
+        note.tags = [tag]
+        context.insert(divider)
+        context.insert(subject)
+        context.insert(tag)
+        context.insert(note)
+        try context.save()
+
+        let pageID = note.pages[0].id
+        try store.saveOverlays(
+            PageOverlaysPayload(stickyNotes: [StickyNoteOverlay(frame: CodableRect(x: 10, y: 10, width: 100, height: 100), title: "F=ma", body: "Newton")]),
+            noteID: note.id,
+            pageID: pageID
+        )
+
+        let backupZip = tempRoot.appendingPathComponent("backup.zip")
+        _ = try store.exportLibraryBackupZip(context: context, to: backupZip)
+
+        // Restore into a fresh in-memory container & fresh store
+        let restoreRoot = tempRoot.appendingPathComponent("restored_store", isDirectory: true)
+        let restoreStore = NoteFileStore(rootURL: restoreRoot)
+        let container2 = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context2 = container2.mainContext
+
+        let restoredCount = try restoreStore.restoreLibraryBackupZip(from: backupZip, context: context2)
+        XCTAssertEqual(restoredCount, 1)
+
+        let fetchedNotes = try context2.fetch(FetchDescriptor<NoteDocument>())
+        XCTAssertEqual(fetchedNotes.count, 1)
+        XCTAssertEqual(fetchedNotes[0].title, "Kinematics")
+        XCTAssertEqual(fetchedNotes[0].subject?.name, "Physics")
+        XCTAssertEqual(fetchedNotes[0].subject?.divider?.name, "Semester 1")
+        XCTAssertEqual(fetchedNotes[0].tags.first?.name, "Exam")
+
+        let restoredOverlay = restoreStore.loadOverlays(noteID: note.id, pageID: pageID)
+        XCTAssertEqual(restoredOverlay.stickyNotes.first?.title, "F=ma")
+    }
+}

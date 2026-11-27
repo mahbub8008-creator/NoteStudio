@@ -1,0 +1,583 @@
+import CoreGraphics
+import Foundation
+import PDFKit
+import PencilKit
+import SwiftData
+import UIKit
+
+enum PDFServiceError: LocalizedError {
+    case unreadablePDF
+    case invalidPageIndex
+    case cannotDeleteLastPage
+    case missingSourcePDF
+
+    var errorDescription: String? {
+        switch self {
+        case .unreadablePDF:
+            return "The selected PDF could not be opened."
+        case .invalidPageIndex:
+            return "The requested page index is out of range."
+        case .cannotDeleteLastPage:
+            return "A note must contain at least one page."
+        case .missingSourcePDF:
+            return "The underlying PDF document is missing."
+        }
+    }
+}
+
+enum PDFService {
+    static let defaultPageSize = CGSize(width: 612, height: 792)
+
+    // MARK: - Import
+
+    @MainActor
+    static func importPDF(
+        from externalURL: URL,
+        title: String? = nil,
+        subject: SubjectFolder? = nil,
+        store: NoteFileStore = .shared,
+        context: ModelContext
+    ) throws -> NoteDocument {
+        let accessed = externalURL.startAccessingSecurityScopedResource()
+        defer { if accessed { externalURL.stopAccessingSecurityScopedResource() } }
+
+        guard let doc = PDFDocument(url: externalURL), doc.pageCount > 0 else {
+            throw PDFServiceError.unreadablePDF
+        }
+
+        let noteID = UUID()
+        try store.ensureNoteDirectories(for: noteID)
+        let destPDF = store.sourcePDFURL(for: noteID)
+        if FileManager.default.fileExists(atPath: destPDF.path) {
+            try FileManager.default.removeItem(at: destPDF)
+        }
+        try FileManager.default.copyItem(at: externalURL, to: destPDF)
+
+        let pages = (0..<doc.pageCount).map { idx in
+            let rot = doc.page(at: idx)?.rotation ?? 0
+            return PageMeta(id: UUID(), rotation: rot)
+        }
+        let fallbackTitle = externalURL.deletingPathExtension().lastPathComponent
+        let cleanTitle = (title ?? fallbackTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let note = NoteDocument(
+            id: noteID,
+            title: cleanTitle.isEmpty ? "Imported PDF" : cleanTitle,
+            kind: .pdf,
+            template: .blank,
+            theme: .white,
+            pages: pages,
+            cachedPlainText: extractPlainText(from: doc),
+            subject: subject
+        )
+        context.insert(note)
+        try context.save()
+        refreshThumbnail(for: note, store: store)
+        return note
+    }
+
+    @MainActor
+    static func importPDFData(
+        _ data: Data,
+        title: String,
+        subject: SubjectFolder? = nil,
+        store: NoteFileStore = .shared,
+        context: ModelContext
+    ) throws -> NoteDocument {
+        guard let doc = PDFDocument(data: data), doc.pageCount > 0 else {
+            throw PDFServiceError.unreadablePDF
+        }
+        let noteID = UUID()
+        try store.ensureNoteDirectories(for: noteID)
+        try data.write(to: store.sourcePDFURL(for: noteID), options: .atomic)
+
+        let pages = (0..<doc.pageCount).map { idx in
+            PageMeta(id: UUID(), rotation: doc.page(at: idx)?.rotation ?? 0)
+        }
+        let note = NoteDocument(
+            id: noteID,
+            title: title,
+            kind: .pdf,
+            template: .blank,
+            theme: .white,
+            pages: pages,
+            cachedPlainText: extractPlainText(from: doc),
+            subject: subject
+        )
+        context.insert(note)
+        try context.save()
+        refreshThumbnail(for: note, store: store)
+        return note
+    }
+
+    @MainActor
+    static func importScannedImages(
+        _ images: [UIImage],
+        title: String = "Scanned Document",
+        subject: SubjectFolder? = nil,
+        store: NoteFileStore = .shared,
+        context: ModelContext
+    ) throws -> NoteDocument {
+        let validImages = images.filter { $0.size.width > 0 && $0.size.height > 0 }
+        guard !validImages.isEmpty else { throw PDFServiceError.unreadablePDF }
+
+        let pdfDoc = PDFDocument()
+        for (idx, image) in validImages.enumerated() {
+            if let page = PDFPage(image: image) {
+                pdfDoc.insert(page, at: idx)
+            }
+        }
+        guard let data = pdfDoc.dataRepresentation() else {
+            throw PDFServiceError.unreadablePDF
+        }
+        return try importPDFData(data, title: title, subject: subject, store: store, context: context)
+    }
+
+    // MARK: - Page Management (3.2)
+
+    @MainActor
+    static func insertBlankPage(
+        into note: NoteDocument,
+        afterIndex: Int?,
+        template: PaperTemplate? = nil,
+        theme: PaperTheme? = nil,
+        store: NoteFileStore = .shared
+    ) throws -> PageMeta {
+        var currentPages = note.pages
+        let insertAt = min(max(0, (afterIndex ?? (currentPages.count - 1)) + 1), currentPages.count)
+        let chosenTemplate = template ?? note.template
+        let chosenTheme = theme ?? note.theme
+        let newPage = PageMeta(id: UUID(), rotation: 0, templateOverride: template)
+
+        if note.kind == .pdf {
+            let pdfURL = store.sourcePDFURL(for: note.id)
+            guard let doc = PDFDocument(url: pdfURL) else { throw PDFServiceError.missingSourcePDF }
+            let targetSize = doc.page(at: max(0, min(insertAt - 1, doc.pageCount - 1)))?.bounds(for: .mediaBox).size ?? defaultPageSize
+            let blankPDFData = renderSingleTemplatePDFPage(size: targetSize, template: chosenTemplate, theme: chosenTheme)
+            if let blankDoc = PDFDocument(data: blankPDFData), let blankPage = blankDoc.page(at: 0) {
+                doc.insert(blankPage, at: insertAt)
+                doc.write(to: pdfURL)
+            }
+        }
+
+        currentPages.insert(newPage, at: insertAt)
+        note.pages = currentPages
+        note.updatedAt = Date()
+        return newPage
+    }
+
+    @MainActor
+    static func duplicatePage(
+        in note: NoteDocument,
+        at index: Int,
+        store: NoteFileStore = .shared
+    ) throws -> PageMeta {
+        var currentPages = note.pages
+        guard currentPages.indices.contains(index) else { throw PDFServiceError.invalidPageIndex }
+
+        let sourceMeta = currentPages[index]
+        let newMeta = PageMeta(id: UUID(), rotation: sourceMeta.rotation, templateOverride: sourceMeta.templateOverride)
+
+        if note.kind == .pdf {
+            let pdfURL = store.sourcePDFURL(for: note.id)
+            guard let doc = PDFDocument(url: pdfURL),
+                  let srcPage = doc.page(at: index),
+                  let copiedData = singlePagePDFData(from: srcPage),
+                  let copiedDoc = PDFDocument(data: copiedData),
+                  let copiedPage = copiedDoc.page(at: 0) else {
+                throw PDFServiceError.missingSourcePDF
+            }
+            doc.insert(copiedPage, at: index + 1)
+            doc.write(to: pdfURL)
+        }
+
+        try store.duplicatePageAssets(noteID: note.id, sourcePageID: sourceMeta.id, targetPageID: newMeta.id)
+        currentPages.insert(newMeta, at: index + 1)
+        note.pages = currentPages
+        note.updatedAt = Date()
+        return newMeta
+    }
+
+    @MainActor
+    static func rotatePage(
+        in note: NoteDocument,
+        at index: Int,
+        clockwise: Bool = true,
+        store: NoteFileStore = .shared
+    ) throws {
+        var currentPages = note.pages
+        guard currentPages.indices.contains(index) else { throw PDFServiceError.invalidPageIndex }
+
+        let delta = clockwise ? 90 : -90
+        currentPages[index].rotation = ((currentPages[index].rotation + delta) % 360 + 360) % 360
+
+        if note.kind == .pdf {
+            let pdfURL = store.sourcePDFURL(for: note.id)
+            guard let doc = PDFDocument(url: pdfURL), let page = doc.page(at: index) else {
+                throw PDFServiceError.missingSourcePDF
+            }
+            page.rotation = ((page.rotation + delta) % 360 + 360) % 360
+            doc.write(to: pdfURL)
+        }
+
+        note.pages = currentPages
+        note.updatedAt = Date()
+        if index == 0 {
+            refreshThumbnail(for: note, store: store)
+        }
+    }
+
+    @MainActor
+    static func movePage(
+        in note: NoteDocument,
+        from sourceIndex: Int,
+        to destinationIndex: Int,
+        store: NoteFileStore = .shared
+    ) throws {
+        var currentPages = note.pages
+        guard currentPages.indices.contains(sourceIndex),
+              currentPages.indices.contains(destinationIndex),
+              sourceIndex != destinationIndex else {
+            return
+        }
+
+        if note.kind == .pdf {
+            let pdfURL = store.sourcePDFURL(for: note.id)
+            guard let doc = PDFDocument(url: pdfURL),
+                  let page = doc.page(at: sourceIndex) else {
+                throw PDFServiceError.missingSourcePDF
+            }
+            doc.removePage(at: sourceIndex)
+            doc.insert(page, at: destinationIndex)
+            doc.write(to: pdfURL)
+        }
+
+        let moved = currentPages.remove(at: sourceIndex)
+        currentPages.insert(moved, at: destinationIndex)
+        note.pages = currentPages
+        note.updatedAt = Date()
+        if sourceIndex == 0 || destinationIndex == 0 {
+            refreshThumbnail(for: note, store: store)
+        }
+    }
+
+    @MainActor
+    static func deletePage(
+        in note: NoteDocument,
+        at index: Int,
+        store: NoteFileStore = .shared
+    ) throws {
+        var currentPages = note.pages
+        guard currentPages.count > 1 else { throw PDFServiceError.cannotDeleteLastPage }
+        guard currentPages.indices.contains(index) else { throw PDFServiceError.invalidPageIndex }
+
+        if note.kind == .pdf {
+            let pdfURL = store.sourcePDFURL(for: note.id)
+            guard let doc = PDFDocument(url: pdfURL), index < doc.pageCount else {
+                throw PDFServiceError.missingSourcePDF
+            }
+            doc.removePage(at: index)
+            doc.write(to: pdfURL)
+        }
+
+        let removed = currentPages.remove(at: index)
+        store.deletePageAssets(noteID: note.id, pageID: removed.id)
+        note.pages = currentPages
+        note.updatedAt = Date()
+        if index == 0 {
+            refreshThumbnail(for: note, store: store)
+        }
+    }
+
+    // MARK: - Flattened PDF Export (3.4)
+
+    @MainActor
+    static func exportFlattenedPDF(
+        note: NoteDocument,
+        store: NoteFileStore = .shared,
+        revealAllTape: Bool = false
+    ) throws -> Data {
+        let pages = note.pages
+        let pdfDoc: PDFDocument? = (note.kind == .pdf) ? PDFDocument(url: store.sourcePDFURL(for: note.id)) : nil
+
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: defaultPageSize))
+        let data = renderer.pdfData { ctx in
+            for (idx, pageMeta) in pages.enumerated() {
+                let drawing = store.loadDrawing(noteID: note.id, pageID: pageMeta.id)
+                let overlays = store.loadOverlays(noteID: note.id, pageID: pageMeta.id)
+
+                let baseRect: CGRect
+                if note.kind == .whiteboard {
+                    let wbSize = overlays.whiteboardSize ?? CGSize(width: 2400, height: 1800)
+                    baseRect = CGRect(origin: .zero, size: wbSize)
+                } else if let pdfPage = pdfDoc?.page(at: idx) {
+                    let sz = pdfPage.bounds(for: .mediaBox).size
+                    baseRect = CGRect(origin: .zero, size: sz)
+                } else if pageMeta.rotation == 90 || pageMeta.rotation == 270 {
+                    baseRect = CGRect(x: 0, y: 0, width: defaultPageSize.height, height: defaultPageSize.width)
+                } else {
+                    baseRect = CGRect(origin: .zero, size: defaultPageSize)
+                }
+
+                ctx.beginPage(withBounds: baseRect, pageInfo: [:])
+                let cg = ctx.cgContext
+
+                if let pdfPage = pdfDoc?.page(at: idx) {
+                    cg.saveGState()
+                    cg.translateBy(x: 0, y: baseRect.height)
+                    cg.scaleBy(x: 1, y: -1)
+                    pdfPage.draw(with: .mediaBox, to: cg)
+                    cg.restoreGState()
+                } else {
+                    let template = pageMeta.templateOverride ?? note.template
+                    PaperTemplateRenderer.draw(template: template, theme: note.theme, in: baseRect, context: cg)
+                }
+
+                // Draw PencilKit ink
+                if !drawing.strokes.isEmpty {
+                    let inkImage = drawing.image(from: baseRect, scale: 2.0)
+                    inkImage.draw(in: baseRect)
+                }
+
+                // Draw overlays in order: Images -> Stickers -> StickyNotes -> TextBoxes -> Tape
+                for imgOverlay in overlays.images {
+                    if let uiImage = store.loadImage(noteID: note.id, fileName: imgOverlay.mediaFileName) {
+                        drawRotatedImage(uiImage, in: imgOverlay.frame.cgRect, degrees: imgOverlay.rotationDegrees, context: cg)
+                    }
+                }
+
+                for sticker in overlays.stickers {
+                    drawSticker(sticker, noteID: note.id, store: store, context: cg)
+                }
+
+                for sticky in overlays.stickyNotes {
+                    drawStickyNote(sticky, context: cg)
+                }
+
+                for box in overlays.textBoxes {
+                    drawTextBox(box)
+                }
+
+                for tape in overlays.tapeStrips where !(revealAllTape || tape.isRevealed) {
+                    drawTapeStrip(tape, context: cg)
+                }
+            }
+        }
+        return data
+    }
+
+    // MARK: - Thumbnails & Indexing
+
+    @MainActor
+    static func refreshThumbnail(for note: NoteDocument, store: NoteFileStore = .shared) {
+        guard let firstPage = note.pages.first else { return }
+        let thumbSize = CGSize(width: 240, height: 310)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: thumbSize, format: format)
+
+        let image = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let rect = CGRect(origin: .zero, size: thumbSize)
+            if note.kind == .pdf,
+               let doc = PDFDocument(url: store.sourcePDFURL(for: note.id)),
+               let page = doc.page(at: 0) {
+                let pageThumb = page.thumbnail(of: thumbSize, for: .mediaBox)
+                pageThumb.draw(in: rect)
+            } else {
+                PaperTemplateRenderer.draw(
+                    template: firstPage.templateOverride ?? note.template,
+                    theme: note.theme,
+                    in: rect,
+                    context: cg
+                )
+            }
+
+            let drawing = store.loadDrawing(noteID: note.id, pageID: firstPage.id)
+            if !drawing.strokes.isEmpty {
+                let sourceSize = note.kind == .whiteboard ? CGSize(width: 2000, height: 2000) : defaultPageSize
+                let ink = drawing.image(from: CGRect(origin: .zero, size: sourceSize), scale: 1.0)
+                ink.draw(in: rect)
+            }
+        }
+        try? store.saveThumbnail(image, noteID: note.id)
+    }
+
+    static func extractPlainText(from doc: PDFDocument) -> String {
+        var chunks: [String] = []
+        let limit = min(doc.pageCount, 120)
+        for i in 0..<limit {
+            if let text = doc.page(at: i)?.string, !text.isEmpty {
+                chunks.append(text)
+            }
+        }
+        return chunks.joined(separator: "\n")
+    }
+
+    // MARK: - Private Drawing Helpers
+
+    private static func renderSingleTemplatePDFPage(size: CGSize, template: PaperTemplate, theme: PaperTheme) -> Data {
+        let rect = CGRect(origin: .zero, size: size)
+        return UIGraphicsPDFRenderer(bounds: rect).pdfData { ctx in
+            ctx.beginPage(withBounds: rect, pageInfo: [:])
+            PaperTemplateRenderer.draw(template: template, theme: theme, in: rect, context: ctx.cgContext)
+        }
+    }
+
+    private static func singlePagePDFData(from page: PDFPage) -> Data? {
+        let rect = CGRect(origin: .zero, size: page.bounds(for: .mediaBox).size)
+        return UIGraphicsPDFRenderer(bounds: rect).pdfData { ctx in
+            ctx.beginPage(withBounds: rect, pageInfo: [:])
+            let cg = ctx.cgContext
+            cg.saveGState()
+            cg.translateBy(x: 0, y: rect.height)
+            cg.scaleBy(x: 1, y: -1)
+            page.draw(with: .mediaBox, to: cg)
+            cg.restoreGState()
+        }
+    }
+
+    private static func drawRotatedImage(_ image: UIImage, in rect: CGRect, degrees: Double, context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: rect.midX, y: rect.midY)
+        context.rotate(by: CGFloat(degrees * .pi / 180.0))
+        let localRect = CGRect(x: -rect.width / 2, y: -rect.height / 2, width: rect.width, height: rect.height)
+        image.draw(in: localRect)
+        context.restoreGState()
+    }
+
+    private static func drawSticker(_ sticker: StickerOverlay, noteID: UUID, store: NoteFileStore, context: CGContext) {
+        let rect = sticker.frame.cgRect
+        if let customFile = sticker.customStickerFileName,
+           let customImg = store.loadImage(noteID: noteID, fileName: customFile) {
+            customImg.draw(in: rect)
+            return
+        }
+        if let sym = sticker.symbolOrEmoji {
+            if let sfImg = UIImage(systemName: sym)?.withTintColor(UIColor(hex: sticker.tintHex), renderingMode: .alwaysOriginal) {
+                sfImg.draw(in: rect)
+            } else {
+                let fontSize = min(rect.width, rect.height) * 0.78
+                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: fontSize)]
+                NSString(string: sym).draw(in: rect, withAttributes: attrs)
+            }
+        }
+    }
+
+    private static func drawStickyNote(_ sticky: StickyNoteOverlay, context: CGContext) {
+        let rect = sticky.frame.cgRect
+        context.saveGState()
+        let path = UIBezierPath(roundedRect: rect, cornerRadius: 8)
+        UIColor(hex: sticky.colorHex).setFill()
+        path.fill()
+        UIColor.black.withAlphaComponent(0.12).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+
+        if sticky.isLined {
+            context.setStrokeColor(UIColor.black.withAlphaComponent(0.08).cgColor)
+            context.setLineWidth(0.75)
+            var y = rect.minY + 34
+            while y < rect.maxY - 8 {
+                context.move(to: CGPoint(x: rect.minX + 8, y: y))
+                context.addLine(to: CGPoint(x: rect.maxX - 8, y: y))
+                y += 18
+            }
+            context.strokePath()
+        }
+
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.boldSystemFont(ofSize: 13),
+            .foregroundColor: UIColor(hex: "#1F2937")
+        ]
+        NSString(string: sticky.title).draw(
+            in: CGRect(x: rect.minX + 10, y: rect.minY + 8, width: rect.width - 20, height: 18),
+            withAttributes: titleAttrs
+        )
+
+        let bodyAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 12),
+            .foregroundColor: UIColor(hex: "#374151")
+        ]
+        NSString(string: sticky.body).draw(
+            in: CGRect(x: rect.minX + 10, y: rect.minY + 30, width: rect.width - 20, height: max(0, rect.height - 38)),
+            withAttributes: bodyAttrs
+        )
+        context.restoreGState()
+    }
+
+    private static func drawTextBox(_ box: TextBoxOverlay) {
+        let rect = box.frame.cgRect
+        let baseFont: UIFont
+        switch box.fontName {
+        case "Serif":
+            baseFont = UIFont(name: "Georgia", size: box.fontSize) ?? UIFont.systemFont(ofSize: box.fontSize)
+        case "Mono":
+            baseFont = UIFont.monospacedSystemFont(ofSize: box.fontSize, weight: box.isBold ? .bold : .regular)
+        default:
+            baseFont = UIFont.systemFont(ofSize: box.fontSize, weight: box.isBold ? .bold : .regular)
+        }
+
+        var finalFont = baseFont
+        if box.isItalic, let desc = baseFont.fontDescriptor.withSymbolicTraits(
+            box.isBold ? [.traitBold, .traitItalic] : [.traitItalic]
+        ) {
+            finalFont = UIFont(descriptor: desc, size: box.fontSize)
+        }
+
+        let renderedString: String
+        switch box.listStyle {
+        case .none:
+            renderedString = box.text
+        case .bullet:
+            renderedString = box.text
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .map { "• \($0)" }
+                .joined(separator: "\n")
+        case .checklist:
+            renderedString = box.checklistItems
+                .map { ($0.isChecked ? "☑ " : "☐ ") + $0.text }
+                .joined(separator: "\n")
+        }
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: finalFont,
+            .foregroundColor: UIColor(hex: box.colorHex)
+        ]
+        NSString(string: renderedString).draw(in: rect.insetBy(dx: 6, dy: 4), withAttributes: attrs)
+    }
+
+    private static func drawTapeStrip(_ tape: TapeStripOverlay, context: CGContext) {
+        let rect = tape.frame.cgRect
+        context.saveGState()
+        let path = UIBezierPath(roundedRect: rect, cornerRadius: 4)
+        UIColor(hex: tape.colorHex).setFill()
+        path.fill()
+
+        if tape.pattern == .striped {
+            path.addClip()
+            context.setStrokeColor(UIColor.white.withAlphaComponent(0.35).cgColor)
+            context.setLineWidth(3)
+            var x = rect.minX - rect.height
+            while x < rect.maxX + rect.height {
+                context.move(to: CGPoint(x: x, y: rect.maxY))
+                context.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+                x += 12
+            }
+            context.strokePath()
+        } else if tape.pattern == .dotted {
+            path.addClip()
+            context.setFillColor(UIColor.white.withAlphaComponent(0.45).cgColor)
+            var y = rect.minY + 6
+            while y < rect.maxY {
+                var x = rect.minX + 6
+                while x < rect.maxX {
+                    context.fillEllipse(in: CGRect(x: x - 2, y: y - 2, width: 4, height: 4))
+                    x += 12
+                }
+                y += 12
+            }
+        }
+        context.restoreGState()
+    }
+}

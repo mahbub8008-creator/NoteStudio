@@ -1,0 +1,280 @@
+import CoreGraphics
+import Foundation
+import SwiftUI
+import UIKit
+
+struct CodableRect: Codable, Equatable {
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    init(_ rect: CGRect) {
+        self.x = Double(rect.origin.x)
+        self.y = Double(rect.origin.y)
+        self.width = Double(rect.size.width)
+        self.height = Double(rect.size.height)
+    }
+
+    var cgRect: CGRect {
+        CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+struct ChecklistEntry: Codable, Identifiable, Equatable {
+    var id: UUID
+    var text: String
+    var isChecked: Bool
+
+    init(id: UUID = UUID(), text: String = "", isChecked: Bool = false) {
+        self.id = id
+        self.text = text
+        self.isChecked = isChecked
+    }
+}
+
+enum TextListStyle: String, Codable, CaseIterable, Identifiable {
+    case none
+    case bullet
+    case checklist
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "Plain"
+        case .bullet: return "Bullets"
+        case .checklist: return "Checklist"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .none: return "text.alignleft"
+        case .bullet: return "list.bullet"
+        case .checklist: return "checklist"
+        }
+    }
+}
+
+struct TextBoxOverlay: Codable, Identifiable, Equatable {
+    var id: UUID
+    var frame: CodableRect
+    var text: String
+    var fontName: String
+    var fontSize: Double
+    var colorHex: String
+    var isBold: Bool
+    var isItalic: Bool
+    var listStyle: TextListStyle
+    var checklistItems: [ChecklistEntry]
+
+    init(
+        id: UUID = UUID(),
+        frame: CodableRect,
+        text: String = "",
+        fontName: String = "System",
+        fontSize: Double = 17,
+        colorHex: String = "#1C2430",
+        isBold: Bool = false,
+        isItalic: Bool = false,
+        listStyle: TextListStyle = .none,
+        checklistItems: [ChecklistEntry] = []
+    ) {
+        self.id = id
+        self.frame = frame
+        self.text = text
+        self.fontName = fontName
+        self.fontSize = fontSize
+        self.colorHex = colorHex
+        self.isBold = isBold
+        self.isItalic = isItalic
+        self.listStyle = listStyle
+        self.checklistItems = checklistItems
+    }
+}
+
+struct StickyNoteOverlay: Codable, Identifiable, Equatable {
+    var id: UUID
+    var frame: CodableRect
+    var title: String
+    var body: String
+    var colorHex: String
+    var isLined: Bool
+
+    init(
+        id: UUID = UUID(),
+        frame: CodableRect,
+        title: String = "Note",
+        body: String = "",
+        colorHex: String = "#FFF3A8",
+        isLined: Bool = true
+    ) {
+        self.id = id
+        self.frame = frame
+        self.title = title
+        self.body = body
+        self.colorHex = colorHex
+        self.isLined = isLined
+    }
+}
+
+struct ImageOverlay: Codable, Identifiable, Equatable {
+    var id: UUID
+    var frame: CodableRect
+    var mediaFileName: String
+    var rotationDegrees: Double
+    var isSignature: Bool
+
+    init(
+        id: UUID = UUID(),
+        frame: CodableRect,
+        mediaFileName: String,
+        rotationDegrees: Double = 0,
+        isSignature: Bool = false
+    ) {
+        self.id = id
+        self.frame = frame
+        self.mediaFileName = mediaFileName
+        self.rotationDegrees = rotationDegrees
+        self.isSignature = isSignature
+    }
+}
+
+struct StickerOverlay: Codable, Identifiable, Equatable {
+    var id: UUID
+    var frame: CodableRect
+    var symbolOrEmoji: String?
+    var customStickerFileName: String?
+    var tintHex: String
+
+    init(
+        id: UUID = UUID(),
+        frame: CodableRect,
+        symbolOrEmoji: String? = nil,
+        customStickerFileName: String? = nil,
+        tintHex: String = "#3B6EF6"
+    ) {
+        self.id = id
+        self.frame = frame
+        self.symbolOrEmoji = symbolOrEmoji
+        self.customStickerFileName = customStickerFileName
+        self.tintHex = tintHex
+    }
+}
+
+enum TapePattern: String, Codable, CaseIterable, Identifiable {
+    case solid
+    case striped
+    case dotted
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .solid: return "Solid"
+        case .striped: return "Striped"
+        case .dotted: return "Dotted"
+        }
+    }
+}
+
+struct TapeStripOverlay: Codable, Identifiable, Equatable {
+    var id: UUID
+    var frame: CodableRect
+    var colorHex: String
+    var pattern: TapePattern
+    var isRevealed: Bool
+
+    init(
+        id: UUID = UUID(),
+        frame: CodableRect,
+        colorHex: String = "#F59E0B",
+        pattern: TapePattern = .striped,
+        isRevealed: Bool = false
+    ) {
+        self.id = id
+        self.frame = frame
+        self.colorHex = colorHex
+        self.pattern = pattern
+        self.isRevealed = isRevealed
+    }
+}
+
+struct PageOverlaysPayload: Codable, Equatable {
+    var textBoxes: [TextBoxOverlay]
+    var stickyNotes: [StickyNoteOverlay]
+    var images: [ImageOverlay]
+    var stickers: [StickerOverlay]
+    var tapeStrips: [TapeStripOverlay]
+    var whiteboardWidth: Double?
+    var whiteboardHeight: Double?
+
+    init(
+        textBoxes: [TextBoxOverlay] = [],
+        stickyNotes: [StickyNoteOverlay] = [],
+        images: [ImageOverlay] = [],
+        stickers: [StickerOverlay] = [],
+        tapeStrips: [TapeStripOverlay] = [],
+        whiteboardWidth: Double? = nil,
+        whiteboardHeight: Double? = nil
+    ) {
+        self.textBoxes = textBoxes
+        self.stickyNotes = stickyNotes
+        self.images = images
+        self.stickers = stickers
+        self.tapeStrips = tapeStrips
+        self.whiteboardWidth = whiteboardWidth
+        self.whiteboardHeight = whiteboardHeight
+    }
+
+    var isEmpty: Bool {
+        textBoxes.isEmpty && stickyNotes.isEmpty && images.isEmpty && stickers.isEmpty && tapeStrips.isEmpty
+    }
+
+    var whiteboardSize: CGSize? {
+        guard let w = whiteboardWidth, let h = whiteboardHeight else { return nil }
+        return CGSize(width: w, height: h)
+    }
+
+    mutating func setWhiteboardSize(_ size: CGSize) {
+        whiteboardWidth = Double(size.width)
+        whiteboardHeight = Double(size.height)
+    }
+}
+
+extension UIColor {
+    convenience init(hex: String) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&int)
+        let r, g, b, a: UInt64
+        switch cleaned.count {
+        case 6:
+            (r, g, b, a) = (int >> 16, (int >> 8) & 0xFF, int & 0xFF, 255)
+        case 8:
+            (r, g, b, a) = (int >> 24, (int >> 16) & 0xFF, (int >> 8) & 0xFF, int & 0xFF)
+        default:
+            (r, g, b, a) = (59, 110, 246, 255)
+        }
+        self.init(
+            red: CGFloat(r) / 255.0,
+            green: CGFloat(g) / 255.0,
+            blue: CGFloat(b) / 255.0,
+            alpha: CGFloat(a) / 255.0
+        )
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        self.init(uiColor: UIColor(hex: hex))
+    }
+}

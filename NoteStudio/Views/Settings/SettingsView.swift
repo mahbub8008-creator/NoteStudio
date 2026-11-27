@@ -1,0 +1,122 @@
+import SwiftData
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(AppSettings.self) private var settings
+
+    @State private var shareBackupItem: ShareURLItem?
+    @State private var showRestoreImporter = false
+    @State private var statusMessage: String?
+
+    var body: some View {
+        @Bindable var bindableSettings = settings
+
+        NavigationStack {
+            Form {
+                Section("Default Paper") {
+                    Picker("Template", selection: $bindableSettings.defaultTemplate) {
+                        ForEach(PaperTemplate.allCases) { t in
+                            Label(t.displayName, systemImage: t.iconName).tag(t)
+                        }
+                    }
+                    Picker("Theme", selection: $bindableSettings.defaultTheme) {
+                        ForEach(PaperTheme.allCases) { th in
+                            Text(th.displayName).tag(th)
+                        }
+                    }
+                }
+
+                Section("Apple Pencil & Ink") {
+                    Toggle("Draw with Apple Pencil Only", isOn: $bindableSettings.pencilOnlyDrawing)
+                    Toggle("Double-Tap Toggles Eraser", isOn: $bindableSettings.doubleTapTogglesEraser)
+                    Toggle("Live Hover Size Ring", isOn: $bindableSettings.showHoverPreview)
+                    Toggle("Auto-Shape Recognition (Hold Stroke)", isOn: $bindableSettings.autoShapeEnabled)
+
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Ink Stabilization")
+                            Spacer()
+                            Text("\(Int(settings.stabilizationStrength * 100))%")
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $bindableSettings.stabilizationStrength, in: 0...1, step: 0.05)
+                    }
+
+                    Picker("Default Line Style", selection: $bindableSettings.inkLineStyle) {
+                        ForEach(InkLineStyle.allCases) { style in
+                            Label(style.displayName, systemImage: style.iconName).tag(style)
+                        }
+                    }
+                }
+
+                Section("Local Backup & Files") {
+                    Button {
+                        exportBackup()
+                    } label: {
+                        Label("Export Full Library Backup (.zip)", systemImage: "arrow.up.doc")
+                    }
+
+                    Button {
+                        showRestoreImporter = true
+                    } label: {
+                        Label("Restore Backup (.zip)", systemImage: "arrow.down.doc")
+                    }
+
+                    Text("Backups include all notebooks, PDFs, ink drawings, sticky notes, tape strips, folders, and tags.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(item: $shareBackupItem) { item in
+                ActivityShareSheet(items: [item.url])
+            }
+            .fileImporter(
+                isPresented: $showRestoreImporter,
+                allowedContentTypes: [.zip],
+                allowsMultipleSelection: false
+            ) { result in
+                restoreBackup(result)
+            }
+            .alert("Backup", isPresented: Binding(get: { statusMessage != nil }, set: { if !$0 { statusMessage = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(statusMessage ?? "")
+            }
+        }
+    }
+
+    private func exportBackup() {
+        do {
+            let url = try NoteFileStore.shared.exportLibraryBackupZip(context: modelContext)
+            shareBackupItem = ShareURLItem(url: url)
+        } catch {
+            statusMessage = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func restoreBackup(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            statusMessage = error.localizedDescription
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let count = try NoteFileStore.shared.restoreLibraryBackupZip(from: url, context: modelContext)
+                statusMessage = "Restored \(count) note(s) successfully."
+            } catch {
+                statusMessage = "Restore failed: \(error.localizedDescription)"
+            }
+        }
+    }
+}

@@ -1,0 +1,480 @@
+import SwiftData
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum NoteSortOrder: String, CaseIterable, Identifiable {
+    case updatedNewest = "Last Modified"
+    case createdNewest = "Date Created"
+    case titleAZ = "Title A–Z"
+
+    var id: String { rawValue }
+}
+
+struct ShareURLItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+struct LibrarySplitView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(AppSettings.self) private var settings
+
+    @Query(sort: \NoteDocument.updatedAt, order: .reverse) private var allNotes: [NoteDocument]
+    @Query(sort: \SubjectFolder.sortOrder) private var subjects: [SubjectFolder]
+    @Query(sort: \NoteTag.name) private var tags: [NoteTag]
+
+    @State private var selectedFilter: LibraryFilter = .allNotes
+    @State private var searchText = ""
+    @State private var sortOrder: NoteSortOrder = .updatedNewest
+    @State private var activeNote: NoteDocument?
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+
+    @State private var showNewNoteSheet = false
+    @State private var showSettingsSheet = false
+    @State private var showDocumentImporter = false
+    @State private var showPackageImporter = false
+    @State private var showScannerSheet = false
+    @State private var shareItem: ShareURLItem?
+    @State private var alertMessage: String?
+    @State private var isImporting = false
+
+    @StateObject private var officeImporter = OfficeImportService()
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 200, maximum: 260), spacing: 18)
+    ]
+
+    private var currentSubject: SubjectFolder? {
+        if case .subject(let id) = selectedFilter {
+            return subjects.first { $0.id == id }
+        }
+        return nil
+    }
+
+    private var navigationTitle: String {
+        switch selectedFilter {
+        case .allNotes: return "All Notes"
+        case .recents: return "Recents"
+        case .favorites: return "Favorites"
+        case .unfiled: return "Unfiled Notes"
+        case .trash: return "Trash"
+        case .subject(let id): return subjects.first { $0.id == id }?.name ?? "Subject"
+        case .tag(let id): return tags.first { $0.id == id }.map { "#\($0.name)" } ?? "Tag"
+        }
+    }
+
+    private var filteredNotes: [NoteDocument] {
+        var list: [NoteDocument]
+        switch selectedFilter {
+        case .allNotes:
+            list = allNotes.filter { !$0.isTrashed }
+        case .recents:
+            list = Array(allNotes.filter { !$0.isTrashed }.sorted { $0.lastOpenedAt > $1.lastOpenedAt }.prefix(15))
+        case .favorites:
+            list = allNotes.filter { !$0.isTrashed && $0.isFavorite }
+        case .unfiled:
+            list = allNotes.filter { !$0.isTrashed && $0.subject == nil }
+        case .trash:
+            list = allNotes.filter { $0.isTrashed }
+        case .subject(let id):
+            list = allNotes.filter { !$0.isTrashed && $0.subject?.id == id }
+        case .tag(let id):
+            list = allNotes.filter { !$0.isTrashed && $0.tags.contains { $0.id == id } }
+        }
+
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !query.isEmpty {
+            list = list.filter { note in
+                note.title.lowercased().contains(query)
+                    || note.cachedPlainText.lowercased().contains(query)
+                    || note.tags.contains { $0.name.lowercased().contains(query) }
+            }
+        }
+
+        switch sortOrder {
+        case .updatedNewest:
+            return list.sorted { $0.updatedAt > $1.updatedAt }
+        case .createdNewest:
+            return list.sorted { $0.createdAt > $1.createdAt }
+        case .titleAZ:
+            return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        }
+    }
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            SubjectSidebarView(
+                selection: $selectedFilter,
+                onOpenSettings: { showSettingsSheet = true }
+            )
+        } detail: {
+            Group {
+                if filteredNotes.isEmpty {
+                    ContentUnavailableView {
+                        Label(
+                            selectedFilter == .trash ? "Trash is Empty" : "No Notes Yet",
+                            systemImage: selectedFilter == .trash ? "trash" : "note.text"
+                        )
+                    } description: {
+                        Text(selectedFilter == .trash
+                             ? "Deleted notes appear here until permanently removed."
+                             : "Tap + to create a notebook, whiteboard, or import a PDF or Office document.")
+                    } actions: {
+                        if selectedFilter != .trash {
+                            Button("Create New Note") {
+                                createBlankNote()
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 18) {
+                            ForEach(filteredNotes) { note in
+                                NoteCardView(
+                                    note: note,
+                                    thumbnail: NoteFileStore.shared.loadThumbnail(noteID: note.id),
+                                    onOpen: { openNote(note) },
+                                    onToggleFavorite: {
+                                        note.isFavorite.toggle()
+                                        try? modelContext.save()
+                                    },
+                                    onDuplicate: { duplicateNote(note) },
+                                    onExportPDF: { exportFlattenedPDF(note) },
+                                    onExportPackage: { exportPackage(note) },
+                                    onTrashOrRestore: { toggleTrash(note) },
+                                    onDeletePermanently: note.isTrashed ? { deletePermanently(note) } : nil
+                                )
+                            }
+                        }
+                        .padding(20)
+                    }
+                    .background(Color(.systemGroupedBackground))
+                }
+            }
+            .navigationTitle(navigationTitle)
+            .searchable(text: $searchText, prompt: "Search titles, tags, or PDF text")
+            .overlay {
+                if isImporting {
+                    ZStack {
+                        Color.black.opacity(0.25).ignoresSafeArea()
+                        ProgressView("Importing Document...")
+                            .padding(24)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                }
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Sort By", selection: $sortOrder) {
+                            ForEach(NoteSortOrder.allCases) { order in
+                                Text(order.rawValue).tag(order)
+                            }
+                        }
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                    }
+
+                    Menu {
+                        Button {
+                            createBlankNote()
+                        } label: {
+                            Label("Quick Notebook", systemImage: "note.text.badge.plus")
+                        }
+                        Button {
+                            createWhiteboardNote()
+                        } label: {
+                            Label("Infinite Whiteboard", systemImage: "rectangle.3.group")
+                        }
+                        Button {
+                            showNewNoteSheet = true
+                        } label: {
+                            Label("Custom Template Note...", systemImage: "slider.horizontal.3")
+                        }
+                        Divider()
+                        Button {
+                            showDocumentImporter = true
+                        } label: {
+                            Label("Import PDF / Office Doc", systemImage: "doc.badge.plus")
+                        }
+                        Button {
+                            showScannerSheet = true
+                        } label: {
+                            Label("Scan Document (Camera)", systemImage: "doc.viewfinder")
+                        }
+                        Button {
+                            showPackageImporter = true
+                        } label: {
+                            Label("Import .notestudio Package", systemImage: "shippingbox")
+                        }
+                    } label: {
+                        Label("New", systemImage: "plus")
+                    }
+                }
+            }
+        }
+        .fullScreenCover(item: $activeNote) { note in
+            NoteEditorView(note: note) {
+                activeNote = nil
+                PDFService.refreshThumbnail(for: note)
+                try? modelContext.save()
+            }
+        }
+        .sheet(isPresented: $showNewNoteSheet) {
+            CustomNewNoteSheet(defaultTemplate: settings.defaultTemplate, defaultTheme: settings.defaultTheme, subject: currentSubject) { created in
+                openNote(created)
+            }
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            SettingsView()
+        }
+        .sheet(isPresented: $showScannerSheet) {
+            DocumentScannerSheet { images in
+                guard !images.isEmpty else { return }
+                do {
+                    let note = try PDFService.importScannedImages(
+                        images,
+                        title: "Scan \(Date().formatted(date: .abbreviated, time: .shortened))",
+                        subject: currentSubject,
+                        context: modelContext
+                    )
+                    openNote(note)
+                } catch {
+                    alertMessage = error.localizedDescription
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $showDocumentImporter,
+            allowedContentTypes: OfficeImportService.supportedContentTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            handleDocumentImport(result)
+        }
+        .fileImporter(
+            isPresented: $showPackageImporter,
+            allowedContentTypes: [UTType(filenameExtension: "notestudio") ?? .zip, .zip],
+            allowsMultipleSelection: false
+        ) { result in
+            handlePackageImport(result)
+        }
+        .sheet(item: $shareItem) { item in
+            ActivityShareSheet(items: [item.url])
+        }
+        .alert("NoteStudio", isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(alertMessage ?? "")
+        }
+    }
+
+    // MARK: - Actions
+
+    private func openNote(_ note: NoteDocument) {
+        guard !note.isTrashed else { return }
+        note.lastOpenedAt = Date()
+        try? modelContext.save()
+        activeNote = note
+    }
+
+    private func createBlankNote() {
+        let note = NoteDocument(
+            title: "Note \(Date().formatted(date: .abbreviated, time: .shortened))",
+            kind: .blank,
+            template: settings.defaultTemplate,
+            theme: settings.defaultTheme,
+            subject: currentSubject
+        )
+        modelContext.insert(note)
+        try? modelContext.save()
+        try? NoteFileStore.shared.ensureNoteDirectories(for: note.id)
+        PDFService.refreshThumbnail(for: note)
+        openNote(note)
+    }
+
+    private func createWhiteboardNote() {
+        let note = NoteDocument(
+            title: "Whiteboard \(Date().formatted(date: .abbreviated, time: .shortened))",
+            kind: .whiteboard,
+            template: .dotted,
+            theme: settings.defaultTheme,
+            subject: currentSubject
+        )
+        modelContext.insert(note)
+        try? modelContext.save()
+        try? NoteFileStore.shared.ensureNoteDirectories(for: note.id)
+        PDFService.refreshThumbnail(for: note)
+        openNote(note)
+    }
+
+    private func duplicateNote(_ note: NoteDocument) {
+        let copy = NoteDocument(
+            title: "\(note.title) Copy",
+            kind: note.kind,
+            template: note.template,
+            theme: note.theme,
+            pages: note.pages,
+            isFavorite: note.isFavorite,
+            cachedPlainText: note.cachedPlainText,
+            subject: note.subject
+        )
+        copy.tags = note.tags
+        modelContext.insert(copy)
+        do {
+            try NoteFileStore.shared.duplicateNoteBundle(from: note.id, to: copy.id)
+            try modelContext.save()
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    private func toggleTrash(_ note: NoteDocument) {
+        note.isTrashed.toggle()
+        note.trashedAt = note.isTrashed ? Date() : nil
+        try? modelContext.save()
+    }
+
+    private func deletePermanently(_ note: NoteDocument) {
+        NoteFileStore.shared.deleteNoteBundle(noteID: note.id)
+        modelContext.delete(note)
+        try? modelContext.save()
+    }
+
+    private func exportFlattenedPDF(_ note: NoteDocument) {
+        do {
+            let data = try PDFService.exportFlattenedPDF(note: note)
+            let safeName = note.title.replacingOccurrences(of: "/", with: "-")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName).pdf")
+            try data.write(to: url, options: .atomic)
+            shareItem = ShareURLItem(url: url)
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    private func exportPackage(_ note: NoteDocument) {
+        do {
+            let url = try NoteFileStore.shared.exportNotePackage(note)
+            shareItem = ShareURLItem(url: url)
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    private func handleDocumentImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            alertMessage = error.localizedDescription
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            isImporting = true
+            Task { @MainActor in
+                defer { isImporting = false }
+                do {
+                    let note = try await officeImporter.importDocument(
+                        from: url,
+                        subject: currentSubject,
+                        context: modelContext
+                    )
+                    openNote(note)
+                } catch {
+                    alertMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func handlePackageImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            alertMessage = error.localizedDescription
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let imported = try NoteFileStore.shared.importNotePackage(from: url, into: currentSubject, context: modelContext)
+                PDFService.refreshThumbnail(for: imported)
+                openNote(imported)
+            } catch {
+                alertMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct CustomNewNoteSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+
+    @State private var title = ""
+    @State private var kind: NoteKind = .blank
+    @State private var template: PaperTemplate
+    @State private var theme: PaperTheme
+    let subject: SubjectFolder?
+    let onCreate: (NoteDocument) -> Void
+
+    init(defaultTemplate: PaperTemplate, defaultTheme: PaperTheme, subject: SubjectFolder?, onCreate: @escaping (NoteDocument) -> Void) {
+        _template = State(initialValue: defaultTemplate)
+        _theme = State(initialValue: defaultTheme)
+        self.subject = subject
+        self.onCreate = onCreate
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Title", text: $title)
+                Picker("Type", selection: $kind) {
+                    Text("Notebook").tag(NoteKind.blank)
+                    Text("Infinite Whiteboard").tag(NoteKind.whiteboard)
+                }
+                Picker("Paper Template", selection: $template) {
+                    ForEach(PaperTemplate.allCases) { t in
+                        Text(t.displayName).tag(t)
+                    }
+                }
+                Picker("Paper Theme", selection: $theme) {
+                    ForEach(PaperTheme.allCases) { th in
+                        Text(th.displayName).tag(th)
+                    }
+                }
+            }
+            .navigationTitle("New Custom Note")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let note = NoteDocument(
+                            title: clean.isEmpty ? "Untitled Note" : clean,
+                            kind: kind,
+                            template: template,
+                            theme: theme,
+                            subject: subject
+                        )
+                        modelContext.insert(note)
+                        try? modelContext.save()
+                        try? NoteFileStore.shared.ensureNoteDirectories(for: note.id)
+                        PDFService.refreshThumbnail(for: note)
+                        dismiss()
+                        onCreate(note)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}

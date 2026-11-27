@@ -1,0 +1,19 @@
+# Xcode & build outputs
+*.xcodeproj/
+*.xcworkspace/
+!*.xcworkspace/contents.xcworkspacedata
+DerivedData/
+build/
+.build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Generated Info.plist by XcodeGen
+NoteStudio/Info.plist
+
+# macOS & IDE
+.DS_Store
+*.xcuserdatad
+xcuserdata/
+.swiftpm/

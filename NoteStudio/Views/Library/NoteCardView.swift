@@ -1,0 +1,115 @@
+import SwiftUI
+
+struct NoteCardView: View {
+    let note: NoteDocument
+    let thumbnail: UIImage?
+
+    var onOpen: () -> Void
+    var onToggleFavorite: () -> Void
+    var onDuplicate: () -> Void
+    var onExportPDF: () -> Void
+    var onExportPackage: () -> Void
+    var onTrashOrRestore: () -> Void
+    var onDeletePermanently: (() -> Void)?
+
+    var body: some View {
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                    Group {
+                        if let thumbnail {
+                            Image(uiImage: thumbnail)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            PaperTemplateBackgroundView(template: note.template, theme: note.theme)
+                        }
+                    }
+                    .frame(height: 190)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                    )
+
+                    HStack(spacing: 6) {
+                        if note.kind != .blank {
+                            Label(note.kind.displayName, systemImage: note.kind.iconName)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        if note.isFavorite {
+                            Image(systemName: "star.fill")
+                                .font(.caption)
+                                .foregroundStyle(.yellow)
+                                .padding(6)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                    }
+                    .padding(8)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(note.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        if let subject = note.subject {
+                            Circle()
+                                .fill(Color(hex: subject.colorHex))
+                                .frame(width: 8, height: 8)
+                            Text(subject.name)
+                                .lineLimit(1)
+                        }
+                        Text("• \(note.pages.count)p")
+                        Spacer()
+                        Text(note.updatedAt.formatted(date: .abbreviated, time: .omitted))
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .padding(10)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if !note.isTrashed {
+                Button(action: onOpen) {
+                    Label("Open", systemImage: "doc.text.magnifyingglass")
+                }
+                Button(action: onToggleFavorite) {
+                    Label(note.isFavorite ? "Remove Favorite" : "Favorite", systemImage: note.isFavorite ? "star.slash" : "star")
+                }
+                Button(action: onDuplicate) {
+                    Label("Duplicate", systemImage: "plus.square.on.square")
+                }
+                Divider()
+                Button(action: onExportPDF) {
+                    Label("Export Flattened PDF", systemImage: "square.and.arrow.up")
+                }
+                Button(action: onExportPackage) {
+                    Label("Export .notestudio Package", systemImage: "shippingbox")
+                }
+                Divider()
+                Button(role: .destructive, action: onTrashOrRestore) {
+                    Label("Move to Trash", systemImage: "trash")
+                }
+            } else {
+                Button(action: onTrashOrRestore) {
+                    Label("Restore Note", systemImage: "arrow.uturn.backward")
+                }
+                if let onDeletePermanently {
+                    Button(role: .destructive, action: onDeletePermanently) {
+                        Label("Delete Permanently", systemImage: "trash.slash")
+                    }
+                }
+            }
+        }
+    }
+}

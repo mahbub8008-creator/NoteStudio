@@ -1,0 +1,91 @@
+name: Build and Test NoteStudio IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Select available iOS Simulator
+        id: sim
+        run: |
+          SIM_ID=$(python3 - <<'PY'
+          import json, subprocess, sys
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]).decode()
+          data = json.loads(raw)
+          ipad_candidates = []
+          fallback_candidates = []
+          for runtime, devs in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if not d.get("isAvailable"):
+                      continue
+                  name = d.get("name", "")
+                  udid = d.get("udid", "")
+                  if "iPad" in name:
+                      ipad_candidates.append((runtime, name, udid))
+                  elif "iPhone" in name:
+                      fallback_candidates.append((runtime, name, udid))
+          chosen = sorted(ipad_candidates)[-1] if ipad_candidates else (sorted(fallback_candidates)[-1] if fallback_candidates else None)
+          if not chosen:
+              sys.exit("No available iOS simulator found")
+          print(f"Using simulator: {chosen[1]} ({chosen[0]}) -> {chosen[2]}", file=sys.stderr)
+          print(chosen[2])
+          PY
+          )
+          echo "udid=$SIM_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests on Simulator
+        run: |
+          xcodebuild test \
+            -project NoteStudio.xcodeproj \
+            -scheme NoteStudio \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build unsigned arm64 iOS app
+        run: |
+          xcodebuild build \
+            -project NoteStudio.xcodeproj \
+            -scheme NoteStudio \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package NoteStudio.ipa
+        run: |
+          mkdir -p ipa_stage/Payload
+          cp -R build/Build/Products/Release-iphoneos/NoteStudio.app ipa_stage/Payload/NoteStudio.app
+          cd ipa_stage
+          zip -qry ../NoteStudio.ipa Payload
+
+      - name: Upload NoteStudio.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NoteStudio-iPadOS-IPA
+          path: NoteStudio.ipa
+          if-no-files-found: error

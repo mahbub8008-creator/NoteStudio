@@ -1,0 +1,226 @@
+import PencilKit
+import SwiftUI
+import UIKit
+
+/// Infinite zoomable whiteboard canvas (1.9) that expands dynamically as strokes approach any boundary.
+struct WhiteboardCanvasView: View {
+    let note: NoteDocument
+    let session: EditorSessionController
+    @Environment(AppSettings.self) private var settings
+
+    let toolMode: EditorToolMode
+    let tapeColorHex: String
+    let tapePattern: TapePattern
+    @Binding var overlaysByPage: [UUID: PageOverlaysPayload]
+    let onPersistPageOverlays: (UUID) -> Void
+
+    @State private var canvasSize = CGSize(width: 2400, height: 2400)
+    @State private var currentZoom: CGFloat = 1.0
+
+    private var pageID: UUID {
+        note.pages.first?.id ?? note.id
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            WhiteboardScrollRepresentable(
+                noteID: note.id,
+                pageID: pageID,
+                template: note.template,
+                theme: note.theme,
+                toolMode: toolMode,
+                tapeColorHex: tapeColorHex,
+                tapePattern: tapePattern,
+                settings: settings,
+                session: session,
+                canvasSize: $canvasSize,
+                currentZoom: $currentZoom,
+                payload: Binding(
+                    get: { overlaysByPage[pageID] ?? NoteFileStore.shared.loadOverlays(noteID: note.id, pageID: pageID) },
+                    set: { overlaysByPage[pageID] = $0 }
+                ),
+                onPersistOverlays: { onPersistPageOverlays(pageID) }
+            )
+
+            HStack(spacing: 10) {
+                Text("\(Int(currentZoom * 100))%")
+                    .font(.caption.monospacedDigit())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+
+                Button("Reset 100%") {
+                    currentZoom = 1.0
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            .padding(16)
+        }
+        .onAppear {
+            let loaded = NoteFileStore.shared.loadOverlays(noteID: note.id, pageID: pageID)
+            if let sz = loaded.whiteboardSize {
+                canvasSize = CGSize(width: max(2400, sz.width), height: max(2400, sz.height))
+            }
+        }
+    }
+}
+
+private struct WhiteboardScrollRepresentable: UIViewRepresentable {
+    let noteID: UUID
+    let pageID: UUID
+    let template: PaperTemplate
+    let theme: PaperTheme
+    let toolMode: EditorToolMode
+    let tapeColorHex: String
+    let tapePattern: TapePattern
+    let settings: AppSettings
+    let session: EditorSessionController
+    @Binding var canvasSize: CGSize
+    @Binding var currentZoom: CGFloat
+    @Binding var payload: PageOverlaysPayload
+    let onPersistOverlays: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let scroll = UIScrollView()
+        scroll.delegate = context.coordinator
+        scroll.minimumZoomScale = 0.25
+        scroll.maximumZoomScale = 4.0
+        scroll.bouncesZoom = true
+        scroll.backgroundColor = theme.backgroundColor
+
+        let container = UIView(frame: CGRect(origin: .zero, size: canvasSize))
+        let pageView = SinglePageCanvasUIView(pageID: pageID)
+        pageView.frame = container.bounds
+        pageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        pageView.applyTemplate(template, theme: theme)
+        pageView.applyDrawing(NoteFileStore.shared.loadDrawing(noteID: noteID, pageID: pageID))
+
+        let overlayHost = UIHostingController(rootView: makeOverlayView())
+        overlayHost.view.backgroundColor = .clear
+        overlayHost.view.frame = container.bounds
+        overlayHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+
+        container.addSubview(pageView)
+        container.addSubview(overlayHost.view)
+        scroll.addSubview(container)
+        scroll.contentSize = canvasSize
+
+        context.coordinator.scrollView = scroll
+        context.coordinator.containerView = container
+        context.coordinator.pageView = pageView
+        context.coordinator.overlayHost = overlayHost
+
+        pageView.onDrawingChanged = { [weak coordinator = context.coordinator] drawing in
+            try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
+            coordinator?.expandCanvasIfNeeded(strokeBounds: drawing.bounds)
+        }
+        pageView.onCanvasBecameActive = { canvas in
+            session.registerActiveCanvas(canvas, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing)
+        }
+
+        updatePageViewConfig(pageView)
+        DispatchQueue.main.async {
+            session.registerActiveCanvas(pageView.canvasView, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing)
+            // Center initial viewport
+            let offsetX = max(0, (canvasSize.width - scroll.bounds.width) / 2)
+            let offsetY = max(0, (canvasSize.height - scroll.bounds.height) / 3)
+            scroll.setContentOffset(CGPoint(x: offsetX, y: offsetY), animated: false)
+        }
+
+        return scroll
+    }
+
+    func updateUIView(_ scrollView: UIScrollView, context: Context) {
+        context.coordinator.parent = self
+        scrollView.backgroundColor = theme.backgroundColor
+
+        if let container = context.coordinator.containerView, container.bounds.size != canvasSize {
+            container.frame = CGRect(origin: .zero, size: canvasSize)
+            scrollView.contentSize = canvasSize
+        }
+        if let pageView = context.coordinator.pageView {
+            pageView.applyTemplate(template, theme: theme)
+            updatePageViewConfig(pageView)
+        }
+        if let host = context.coordinator.overlayHost {
+            host.rootView = makeOverlayView()
+            host.view.isUserInteractionEnabled = (toolMode != .draw)
+        }
+        if abs(scrollView.zoomScale - currentZoom) > 0.01, currentZoom == 1.0 {
+            scrollView.setZoomScale(1.0, animated: true)
+        }
+    }
+
+    private func updatePageViewConfig(_ pageView: SinglePageCanvasUIView) {
+        pageView.autoShapeEnabled = settings.autoShapeEnabled
+        pageView.stabilizationStrength = settings.stabilizationStrength
+        pageView.inkLineStyle = settings.inkLineStyle
+        pageView.doubleTapTogglesEraser = settings.doubleTapTogglesEraser
+        pageView.showHoverPreview = settings.showHoverPreview
+        pageView.canvasView.drawingPolicy = settings.pencilOnlyDrawing ? .pencilOnly : .anyInput
+        pageView.isUserInteractionEnabled = (toolMode == .draw)
+    }
+
+    private func makeOverlayView() -> OverlayCanvasLayer {
+        OverlayCanvasLayer(
+            noteID: noteID,
+            pageSize: canvasSize,
+            payload: $payload,
+            toolMode: toolMode,
+            tapeColorHex: tapeColorHex,
+            tapePattern: tapePattern,
+            onChanged: onPersistOverlays
+        )
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        var parent: WhiteboardScrollRepresentable
+        weak var scrollView: UIScrollView?
+        weak var containerView: UIView?
+        weak var pageView: SinglePageCanvasUIView?
+        var overlayHost: UIHostingController<OverlayCanvasLayer>?
+
+        init(parent: WhiteboardScrollRepresentable) {
+            self.parent = parent
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+            containerView
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            parent.currentZoom = scrollView.zoomScale
+        }
+
+        func expandCanvasIfNeeded(strokeBounds: CGRect) {
+            guard !strokeBounds.isEmpty else { return }
+            var nextSize = parent.canvasSize
+            let edgeMargin: CGFloat = 240
+            let step: CGFloat = 1000
+            var expanded = false
+
+            if strokeBounds.maxX > nextSize.width - edgeMargin {
+                nextSize.width += step
+                expanded = true
+            }
+            if strokeBounds.maxY > nextSize.height - edgeMargin {
+                nextSize.height += step
+                expanded = true
+            }
+            guard expanded else { return }
+
+            parent.canvasSize = nextSize
+            var updated = parent.payload
+            updated.setWhiteboardSize(nextSize)
+            parent.payload = updated
+            parent.onPersistOverlays()
+        }
+    }
+}
