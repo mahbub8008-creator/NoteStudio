@@ -21,12 +21,13 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
     var onDrawingChanged: ((PKDrawing) -> Void)?
     var onCanvasBecameActive: ((PKCanvasView) -> Void)?
+    var onDidEndUsingTool: (() -> Void)?
+    var onPencilDoubleTap: (() -> Void)?
     var onStrokeApproachedEdge: ((CGRect) -> Void)?
 
     private var isProgrammaticUpdate = false
     private var lastSubmittedStrokeCount = 0
     private var activeStrokeEndedAt: Date?
-    private var previousInkTool: PKTool = PKInkingTool(.pen, color: .label, width: 4)
 
     private let hoverRingLayer = CAShapeLayer()
     private var touchTrackerGesture: StrokeHoldTrackerGesture?
@@ -130,6 +131,12 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         onCanvasBecameActive?(canvasView)
     }
 
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onDidEndUsingTool?()
+        }
+    }
+
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !isProgrammaticUpdate else { return }
 
@@ -184,12 +191,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
         guard doubleTapTogglesEraser else { return }
-        if canvasView.tool is PKEraserTool {
-            canvasView.tool = previousInkTool
-        } else {
-            previousInkTool = canvasView.tool
-            canvasView.tool = PKEraserTool(.vector)
-        }
+        onPencilDoubleTap?()
     }
 
     // MARK: - Hover Ring (1.6)

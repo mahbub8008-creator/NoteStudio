@@ -5,13 +5,18 @@ A native SwiftUI + UIKit note-taking, PDF annotation, whiteboard, and document-m
 ## Implemented Features (Milestones 1–3)
 
 ### 1. Writing, Drawing & Ink Tools
-- **PencilKit Engine:** Pens, pencils, highlighters, vector & pixel erasers, lasso selection, built-in ruler, and full undo/redo.
-- **Shape Recognition:** Hold briefly at the end of a stroke (or tap Snap Last Stroke) to convert lines, circles, ellipses, triangles, and rectangles into clean vector strokes.
+- **Custom PencilKit Toolbar:** Replaces Apple's floating `PKToolPicker` with a compact, collapsible custom bar featuring Pen styles (Ballpoint, Monoline, Fountain, Pencil), Highlighter, Eraser, Lasso, Text, Study Tape, Form/Hand mode, Ruler, quick favorite colors, and thickness presets.
+- **Auto-Return Eraser:** Finishing an erase stroke automatically switches back to your previous Pen, Highlighter, or Lasso tool (configurable in Eraser popover and Settings).
+- **Shape Recognition:** Hold briefly at the end of a stroke (or tap Snap Shape) to convert lines, circles, ellipses, triangles, and rectangles into clean vector strokes.
 - **Ink Stabilization & Line Styles:** Configurable stroke smoothing plus solid, dashed, and dotted stroke modes.
-- **Apple Pencil Interactions:** Double-tap toggle (ink ↔ eraser), live hover preview ring, and native Apple Pencil Pro squeeze palette via `PKToolPicker`.
+- **Apple Pencil Interactions:** Double-tap toggle (ink ↔ eraser) and live hover preview ring.
 - **Paper Templates & Themes:** Blank, Ruled (Narrow/Wide), Grid (Small/Medium), Dotted, Cornell, and Planner in White, Cream, Dark, and Pure Black themes.
 - **Tape Tool (Active Recall):** Draw opaque tape strips over definitions/answers and tap to reveal or hide while studying.
 - **Infinite Whiteboard Mode:** Boundless zoomable canvas (`0.25x–4.0x`) that automatically expands as you draw near any edge.
+
+### 2. Multi-PDF Tabs & Side-by-Side Split View
+- **Open Multiple PDFs & Notes at Once:** Import multiple PDFs simultaneously or add open documents to a live tab bar.
+- **Side-by-Side Split View:** View and annotate two PDFs or notes simultaneously with a draggable split divider, pane focus switching, and swap panes.
 
 ### 2. Text, Media & Overlays
 - **Typed Text Boxes:** Movable/resizable rich-text boxes with font styles, colors, bullet lists, and interactive checklists.

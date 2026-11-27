@@ -32,6 +32,7 @@ struct SettingsView: View {
                 Section("Apple Pencil & Ink") {
                     Toggle("Draw with Apple Pencil Only", isOn: $bindableSettings.pencilOnlyDrawing)
                     Toggle("Double-Tap Toggles Eraser", isOn: $bindableSettings.doubleTapTogglesEraser)
+                    Toggle("Auto-Return to Previous Tool After Erasing", isOn: $bindableSettings.autoDeselectEraser)
                     Toggle("Live Hover Size Ring", isOn: $bindableSettings.showHoverPreview)
                     Toggle("Auto-Shape Recognition (Hold Stroke)", isOn: $bindableSettings.autoShapeEnabled)
 

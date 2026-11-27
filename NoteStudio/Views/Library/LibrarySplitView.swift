@@ -27,7 +27,7 @@ struct LibrarySplitView: View {
     @State private var selectedFilter: LibraryFilter = .allNotes
     @State private var searchText = ""
     @State private var sortOrder: NoteSortOrder = .updatedNewest
-    @State private var activeNote: NoteDocument?
+    @State private var workspace = WorkspaceState()
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     @State private var showNewNoteSheet = false
@@ -136,6 +136,8 @@ struct LibrarySplitView: View {
                                     note: note,
                                     thumbnail: NoteFileStore.shared.loadThumbnail(noteID: note.id),
                                     onOpen: { openNote(note) },
+                                    onOpenInNewTab: { openNote(note) },
+                                    onOpenSideBySide: { openNote(note, inSideBySide: true) },
                                     onToggleFavorite: {
                                         note.isFavorite.toggle()
                                         try? modelContext.save()
@@ -167,6 +169,14 @@ struct LibrarySplitView: View {
             }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !workspace.openNoteIDs.isEmpty {
+                        Button {
+                            workspace.isPresented = true
+                        } label: {
+                            Label("Open Tabs (\(workspace.openNoteIDs.count))", systemImage: "rectangle.stack")
+                        }
+                    }
+
                     Menu {
                         Picker("Sort By", selection: $sortOrder) {
                             ForEach(NoteSortOrder.allCases) { order in
@@ -215,11 +225,9 @@ struct LibrarySplitView: View {
                 }
             }
         }
-        .fullScreenCover(item: $activeNote) { note in
-            NoteEditorView(note: note) {
-                activeNote = nil
-                PDFService.refreshThumbnail(for: note)
-                try? modelContext.save()
+        .fullScreenCover(isPresented: $workspace.isPresented) {
+            MultiDocumentWorkspaceView(workspace: workspace) {
+                workspace.isPresented = false
             }
         }
         .sheet(isPresented: $showNewNoteSheet) {
@@ -249,7 +257,7 @@ struct LibrarySplitView: View {
         .fileImporter(
             isPresented: $showDocumentImporter,
             allowedContentTypes: OfficeImportService.supportedContentTypes,
-            allowsMultipleSelection: false
+            allowsMultipleSelection: true
         ) { result in
             handleDocumentImport(result)
         }
@@ -272,11 +280,11 @@ struct LibrarySplitView: View {
 
     // MARK: - Actions
 
-    private func openNote(_ note: NoteDocument) {
+    private func openNote(_ note: NoteDocument, inSideBySide: Bool = false) {
         guard !note.isTrashed else { return }
         note.lastOpenedAt = Date()
         try? modelContext.save()
-        activeNote = note
+        workspace.openNote(note.id, inSecondaryPane: inSideBySide)
     }
 
     private func createBlankNote() {
@@ -368,19 +376,27 @@ struct LibrarySplitView: View {
         case .failure(let error):
             alertMessage = error.localizedDescription
         case .success(let urls):
-            guard let url = urls.first else { return }
+            guard !urls.isEmpty else { return }
             isImporting = true
             Task { @MainActor in
                 defer { isImporting = false }
-                do {
-                    let note = try await officeImporter.importDocument(
-                        from: url,
-                        subject: currentSubject,
-                        context: modelContext
-                    )
-                    openNote(note)
-                } catch {
-                    alertMessage = error.localizedDescription
+                var importedIDs: [UUID] = []
+                for url in urls {
+                    do {
+                        let note = try await officeImporter.importDocument(
+                            from: url,
+                            subject: currentSubject,
+                            context: modelContext
+                        )
+                        note.lastOpenedAt = Date()
+                        importedIDs.append(note.id)
+                    } catch {
+                        alertMessage = error.localizedDescription
+                    }
+                }
+                try? modelContext.save()
+                if !importedIDs.isEmpty {
+                    workspace.openMultipleNotes(importedIDs)
                 }
             }
         }

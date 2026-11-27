@@ -13,6 +13,7 @@ struct WhiteboardCanvasView: View {
     let tapePattern: TapePattern
     @Binding var overlaysByPage: [UUID: PageOverlaysPayload]
     let onPersistPageOverlays: (UUID) -> Void
+    var onPaneFocused: (() -> Void)? = nil
 
     @State private var canvasSize = CGSize(width: 2400, height: 2400)
     @State private var currentZoom: CGFloat = 1.0
@@ -39,7 +40,8 @@ struct WhiteboardCanvasView: View {
                     get: { overlaysByPage[pageID] ?? NoteFileStore.shared.loadOverlays(noteID: note.id, pageID: pageID) },
                     set: { overlaysByPage[pageID] = $0 }
                 ),
-                onPersistOverlays: { onPersistPageOverlays(pageID) }
+                onPersistOverlays: { onPersistPageOverlays(pageID) },
+                onPaneFocused: onPaneFocused
             )
 
             HStack(spacing: 10) {
@@ -82,6 +84,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
     @Binding var currentZoom: CGFloat
     @Binding var payload: PageOverlaysPayload
     let onPersistOverlays: () -> Void
+    let onPaneFocused: (() -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -122,12 +125,19 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
             coordinator?.expandCanvasIfNeeded(strokeBounds: drawing.bounds)
         }
         pageView.onCanvasBecameActive = { canvas in
-            session.registerActiveCanvas(canvas, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing)
+            session.registerCanvas(canvas, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
+            onPaneFocused?()
+        }
+        pageView.onDidEndUsingTool = {
+            session.handleDidEndUsingTool(autoDeselectEraser: settings.autoDeselectEraser)
+        }
+        pageView.onPencilDoubleTap = {
+            session.toggleEraserFromPencilDoubleTap()
         }
 
         updatePageViewConfig(pageView)
         DispatchQueue.main.async {
-            session.registerActiveCanvas(pageView.canvasView, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing)
+            session.registerCanvas(pageView.canvasView, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing, makeActive: false)
             // Center initial viewport
             let offsetX = max(0, (canvasSize.width - scroll.bounds.width) / 2)
             let offsetY = max(0, (canvasSize.height - scroll.bounds.height) / 3)
@@ -165,6 +175,8 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         pageView.doubleTapTogglesEraser = settings.doubleTapTogglesEraser
         pageView.showHoverPreview = settings.showHoverPreview
         pageView.canvasView.drawingPolicy = settings.pencilOnlyDrawing ? .pencilOnly : .anyInput
+        pageView.canvasView.tool = session.currentPKTool
+        pageView.canvasView.isRulerActive = session.isRulerActive
         pageView.isUserInteractionEnabled = (toolMode == .draw)
     }
 

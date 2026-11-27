@@ -6,6 +6,8 @@ struct NoteCardView: View {
     let thumbnail: UIImage?
 
     var onOpen: () -> Void
+    var onOpenInNewTab: (() -> Void)? = nil
+    var onOpenSideBySide: (() -> Void)? = nil
     var onToggleFavorite: () -> Void
     var onDuplicate: () -> Void
     var onExportPDF: () -> Void
@@ -83,6 +85,16 @@ struct NoteCardView: View {
             if !note.isTrashed {
                 Button(action: onOpen) {
                     Label("Open", systemImage: "doc.text.magnifyingglass")
+                }
+                if let onOpenInNewTab {
+                    Button(action: onOpenInNewTab) {
+                        Label("Open in New Tab", systemImage: "plus.rectangle.on.rectangle")
+                    }
+                }
+                if let onOpenSideBySide {
+                    Button(action: onOpenSideBySide) {
+                        Label("Open Side-by-Side", systemImage: "rectangle.split.2x1")
+                    }
                 }
                 Button(action: onToggleFavorite) {
                     Label(note.isFavorite ? "Remove Favorite" : "Favorite", systemImage: note.isFavorite ? "star.slash" : "star")

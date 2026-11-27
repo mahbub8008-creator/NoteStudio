@@ -15,6 +15,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
     @Binding var currentPageIndex: Int
     let documentReloadToken: Int
     let onPersistPageOverlays: (UUID) -> Void
+    var onPaneFocused: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -31,7 +32,6 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         pdfView.isInMarkupMode = true
 
         context.coordinator.pdfView = pdfView
-        session.activePDFView = pdfView
         loadDocument(into: pdfView, coordinator: context.coordinator)
 
         NotificationCenter.default.addObserver(
@@ -143,6 +143,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             container.canvasContainer.doubleTapTogglesEraser = settings.doubleTapTogglesEraser
             container.canvasContainer.showHoverPreview = settings.showHoverPreview
             container.canvasContainer.canvasView.drawingPolicy = settings.pencilOnlyDrawing ? .pencilOnly : .anyInput
+            container.canvasContainer.canvasView.tool = session.currentPKTool
+            container.canvasContainer.canvasView.isRulerActive = session.isRulerActive
 
             if container.needsInitialLoad {
                 container.needsInitialLoad = false
@@ -150,17 +152,23 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 container.canvasContainer.onDrawingChanged = { drawing in
                     try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
                 }
-                container.canvasContainer.onCanvasBecameActive = { canvas in
-                    session.registerActiveCanvas(canvas, singlePageView: container.canvasContainer, pencilOnly: settings.pencilOnlyDrawing)
+                container.canvasContainer.onCanvasBecameActive = { [weak self] canvas in
+                    session.registerCanvas(canvas, singlePageView: container.canvasContainer, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
+                    self?.parent.onPaneFocused?()
                 }
-                if session.activeCanvasView == nil {
-                    DispatchQueue.main.async {
-                        session.registerActiveCanvas(
-                            container.canvasContainer.canvasView,
-                            singlePageView: container.canvasContainer,
-                            pencilOnly: settings.pencilOnlyDrawing
-                        )
-                    }
+                container.canvasContainer.onDidEndUsingTool = {
+                    session.handleDidEndUsingTool(autoDeselectEraser: settings.autoDeselectEraser)
+                }
+                container.canvasContainer.onPencilDoubleTap = {
+                    session.toggleEraserFromPencilDoubleTap()
+                }
+                DispatchQueue.main.async {
+                    session.registerCanvas(
+                        container.canvasContainer.canvasView,
+                        singlePageView: container.canvasContainer,
+                        pencilOnly: settings.pencilOnlyDrawing,
+                        makeActive: false
+                    )
                 }
             }
 

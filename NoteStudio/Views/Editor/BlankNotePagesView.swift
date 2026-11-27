@@ -3,59 +3,6 @@ import PencilKit
 import SwiftUI
 import UIKit
 
-@Observable
-final class EditorSessionController {
-    let toolPicker = PKToolPicker()
-    weak var activeCanvasView: PKCanvasView?
-    weak var activeSinglePageView: SinglePageCanvasUIView?
-    weak var activePDFView: AnyObject?
-
-    var isRulerActive: Bool = false {
-        didSet { activeCanvasView?.isRulerActive = isRulerActive }
-    }
-
-    func registerActiveCanvas(_ canvasView: PKCanvasView, singlePageView: SinglePageCanvasUIView? = nil, pencilOnly: Bool) {
-        activeCanvasView = canvasView
-        if let singlePageView {
-            activeSinglePageView = singlePageView
-        }
-        canvasView.drawingPolicy = pencilOnly ? .pencilOnly : .anyInput
-        canvasView.isRulerActive = isRulerActive
-        toolPicker.addObserver(canvasView)
-        toolPicker.setVisible(true, forFirstResponder: canvasView)
-        if !canvasView.isFirstResponder {
-            canvasView.becomeFirstResponder()
-        }
-    }
-
-    func setToolPickerVisible(_ visible: Bool) {
-        guard let canvasView = activeCanvasView else { return }
-        toolPicker.setVisible(visible, forFirstResponder: canvasView)
-        if visible {
-            canvasView.becomeFirstResponder()
-        } else {
-            canvasView.resignFirstResponder()
-        }
-    }
-
-    func applyTool(_ tool: PKTool) {
-        activeCanvasView?.tool = tool
-    }
-
-    func undo() {
-        activeCanvasView?.undoManager?.undo()
-    }
-
-    func redo() {
-        activeCanvasView?.undoManager?.redo()
-    }
-
-    @discardableResult
-    func snapLastStroke() -> Bool {
-        activeSinglePageView?.snapLastStroke() ?? false
-    }
-}
-
 struct BlankNotePagesView: View {
     let note: NoteDocument
     let session: EditorSessionController
@@ -69,6 +16,7 @@ struct BlankNotePagesView: View {
     @Binding var zoomScale: CGFloat
     let onPersistPageOverlays: (UUID) -> Void
     let onAddPage: () -> Void
+    var onPaneFocused: (() -> Void)? = nil
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -87,7 +35,8 @@ struct BlankNotePagesView: View {
                                 theme: note.theme,
                                 toolMode: toolMode,
                                 settings: settings,
-                                session: session
+                                session: session,
+                                onPaneFocused: onPaneFocused
                             )
                             .frame(width: baseSize.width, height: baseSize.height)
 
@@ -168,6 +117,7 @@ private struct BlankPageRepresentable: UIViewRepresentable {
     let toolMode: EditorToolMode
     let settings: AppSettings
     let session: EditorSessionController
+    let onPaneFocused: (() -> Void)?
 
     func makeUIView(context: Context) -> SinglePageCanvasUIView {
         let view = SinglePageCanvasUIView(pageID: pageID)
@@ -178,13 +128,18 @@ private struct BlankPageRepresentable: UIViewRepresentable {
             try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
         }
         view.onCanvasBecameActive = { canvas in
-            session.registerActiveCanvas(canvas, singlePageView: view, pencilOnly: settings.pencilOnlyDrawing)
+            session.registerCanvas(canvas, singlePageView: view, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
+            onPaneFocused?()
+        }
+        view.onDidEndUsingTool = {
+            session.handleDidEndUsingTool(autoDeselectEraser: settings.autoDeselectEraser)
+        }
+        view.onPencilDoubleTap = {
+            session.toggleEraserFromPencilDoubleTap()
         }
         configureBehavior(view)
         DispatchQueue.main.async {
-            if session.activeCanvasView == nil {
-                session.registerActiveCanvas(view.canvasView, singlePageView: view, pencilOnly: settings.pencilOnlyDrawing)
-            }
+            session.registerCanvas(view.canvasView, singlePageView: view, pencilOnly: settings.pencilOnlyDrawing, makeActive: false)
         }
         return view
     }
@@ -201,6 +156,8 @@ private struct BlankPageRepresentable: UIViewRepresentable {
         view.doubleTapTogglesEraser = settings.doubleTapTogglesEraser
         view.showHoverPreview = settings.showHoverPreview
         view.canvasView.drawingPolicy = settings.pencilOnlyDrawing ? .pencilOnly : .anyInput
+        view.canvasView.tool = session.currentPKTool
+        view.canvasView.isRulerActive = session.isRulerActive
         view.isUserInteractionEnabled = (toolMode == .draw)
     }
 }

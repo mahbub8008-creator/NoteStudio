@@ -39,6 +39,10 @@ final class AppSettings {
         didSet { defaults.set(showHoverPreview, forKey: Keys.showHoverPreview) }
     }
 
+    var autoDeselectEraser: Bool {
+        didSet { defaults.set(autoDeselectEraser, forKey: Keys.autoDeselectEraser) }
+    }
+
     private enum Keys {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
@@ -48,6 +52,7 @@ final class AppSettings {
         static let inkLineStyle = "settings.inkLineStyle"
         static let doubleTapTogglesEraser = "settings.doubleTapTogglesEraser"
         static let showHoverPreview = "settings.showHoverPreview"
+        static let autoDeselectEraser = "settings.autoDeselectEraser"
     }
 
     init() {
@@ -88,6 +93,12 @@ final class AppSettings {
             self.showHoverPreview = true
         } else {
             self.showHoverPreview = defaults.bool(forKey: Keys.showHoverPreview)
+        }
+
+        if defaults.object(forKey: Keys.autoDeselectEraser) == nil {
+            self.autoDeselectEraser = true
+        } else {
+            self.autoDeselectEraser = defaults.bool(forKey: Keys.autoDeselectEraser)
         }
     }
 }

@@ -37,6 +37,9 @@ EXPECTED_FILES = [
     "NoteStudio/Views/Settings/SettingsView.swift",
     "NoteStudio/Views/Editor/OverlayCanvasLayer.swift",
     "NoteStudio/Views/Editor/SinglePageCanvasUIView.swift",
+    "NoteStudio/Views/Editor/EditorSessionController.swift",
+    "NoteStudio/Views/Editor/CustomPencilToolbar.swift",
+    "NoteStudio/Views/Editor/MultiDocumentWorkspaceView.swift",
     "NoteStudio/Views/Editor/BlankNotePagesView.swift",
     "NoteStudio/Views/Editor/WhiteboardCanvasView.swift",
     "NoteStudio/Views/Editor/DocumentScannerSheet.swift",
@@ -48,6 +51,7 @@ EXPECTED_FILES = [
     "NoteStudioTests/NoteFileStoreTests.swift",
     "NoteStudioTests/ShapeAndInkProcessorTests.swift",
     "NoteStudioTests/PDFServiceTests.swift",
+    "NoteStudioTests/WorkspaceAndToolbarTests.swift",
 ]
 
 
@@ -170,6 +174,8 @@ def check_swift_safety(source: str, path: str) -> list[str]:
         errors.append(f"{path}: @Transient used on computed property")
     if re.search(r"\b(class|struct|enum)\s+Divider\b", source):
         errors.append(f"{path}: Model/type named 'Divider' collides with SwiftUI.Divider")
+    if "PKToolPicker" in source:
+        errors.append(f"{path}: PKToolPicker should not be used (replaced by CustomPencilToolbar)")
     return errors
 
 
