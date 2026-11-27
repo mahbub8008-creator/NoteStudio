@@ -1,5 +1,6 @@
 import PencilKit
 import SwiftUI
+import UIKit
 
 struct SignaturePadSheet: View {
     @Environment(\.dismiss) private var dismiss

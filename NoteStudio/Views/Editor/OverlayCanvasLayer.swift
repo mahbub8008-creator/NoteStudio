@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct OverlayCanvasLayer: View {
     let noteID: UUID

@@ -1,4 +1,5 @@
 import PencilKit
+import UIKit
 import XCTest
 @testable import NoteStudio
 

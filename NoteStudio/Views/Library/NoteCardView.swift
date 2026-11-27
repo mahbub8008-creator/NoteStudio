@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct NoteCardView: View {
     let note: NoteDocument

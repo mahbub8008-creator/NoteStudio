@@ -1,6 +1,7 @@
 import Observation
 import PencilKit
 import SwiftUI
+import UIKit
 
 @Observable
 final class EditorSessionController {

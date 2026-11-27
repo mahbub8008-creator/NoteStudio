@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 enum NoteSortOrder: String, CaseIterable, Identifiable {

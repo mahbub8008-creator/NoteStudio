@@ -1,6 +1,8 @@
+import Combine
 import Foundation
 import PDFKit
 import SwiftData
+import UIKit
 import UniformTypeIdentifiers
 import WebKit
 

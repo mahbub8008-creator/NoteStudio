@@ -268,7 +268,7 @@ enum SimpleZipArchive {
                 }
                 let produced = chunkSize - Int(stream.avail_out)
                 if produced > 0 {
-                    output.append(buffer, count: produced)
+                    output.append(contentsOf: buffer.prefix(produced))
                 }
                 if status == Z_STREAM_ERROR {
                     throw ZipArchiveError.compressionFailed(status)
@@ -310,7 +310,7 @@ enum SimpleZipArchive {
                 }
                 let produced = chunkSize - Int(stream.avail_out)
                 if produced > 0 {
-                    output.append(buffer, count: produced)
+                    output.append(contentsOf: buffer.prefix(produced))
                 }
                 if status != Z_OK && status != Z_STREAM_END {
                     throw ZipArchiveError.decompressionFailed(status)
@@ -342,13 +342,11 @@ enum SimpleZipArchive {
 
 private extension Data {
     mutating func appendUInt16LE(_ value: UInt16) {
-        var v = value.littleEndian
-        append(UnsafeBufferPointer(start: &v, count: 1))
+        Swift.withUnsafeBytes(of: value.littleEndian) { append(contentsOf: $0) }
     }
 
     mutating func appendUInt32LE(_ value: UInt32) {
-        var v = value.littleEndian
-        append(UnsafeBufferPointer(start: &v, count: 1))
+        Swift.withUnsafeBytes(of: value.littleEndian) { append(contentsOf: $0) }
     }
 
     func readUInt16LE(at offset: Int) -> UInt16 {

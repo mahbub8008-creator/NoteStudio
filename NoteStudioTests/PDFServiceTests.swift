@@ -1,6 +1,7 @@
 import PDFKit
 import PencilKit
 import SwiftData
+import UIKit
 import XCTest
 @testable import NoteStudio
 
