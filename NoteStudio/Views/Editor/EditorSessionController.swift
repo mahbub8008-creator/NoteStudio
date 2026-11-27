@@ -193,7 +193,7 @@ final class EditorSessionController {
     }
 
     func updateDrawingPolicy(pencilOnly: Bool) {
-        let policy: PKCanvasDrawingPolicy = pencilOnly ? .pencilOnly : .anyInput
+        let policy: PKCanvasViewDrawingPolicy = pencilOnly ? .pencilOnly : .anyInput
         for canvas in registeredCanvases.allObjects {
             canvas.drawingPolicy = policy
         }
