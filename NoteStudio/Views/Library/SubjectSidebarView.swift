@@ -58,7 +58,7 @@ struct SubjectSidebarView: View {
         }
         .navigationTitle("NoteStudio")
         .toolbar {
-            ToolbarItem(placement: .bottomBar) {
+            ToolbarItem(placement: .topBarLeading) {
                 Button {
                     onOpenSettings()
                 } label: {

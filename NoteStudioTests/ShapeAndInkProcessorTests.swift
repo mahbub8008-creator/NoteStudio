@@ -70,6 +70,52 @@ final class ShapeAndInkProcessorTests: XCTestCase {
         XCTAssertNotNil(recognized)
     }
 
+    func testRecognizeRectangleMidEdge() {
+        var pts: [CGPoint] = []
+        let corners = [
+            CGPoint(x: 50, y: 50),
+            CGPoint(x: 250, y: 50),
+            CGPoint(x: 250, y: 180),
+            CGPoint(x: 50, y: 180),
+            CGPoint(x: 50, y: 50)
+        ]
+        for idx in 0..<(corners.count - 1) {
+            let a = corners[idx]
+            let b = corners[idx + 1]
+            for s in 0..<8 {
+                let t = CGFloat(s) / 8.0
+                pts.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+            }
+        }
+        var shifted = Array(pts.dropFirst(4)) + Array(pts.prefix(4))
+        shifted.append(shifted[0])
+        let stroke = makeStroke(from: shifted)
+        let recognized = ShapeAndInkProcessor.recognizeShapeIfApplicable(stroke)
+        XCTAssertNotNil(recognized)
+    }
+
+    func testRecognizeTriangle() {
+        var pts: [CGPoint] = []
+        let corners = [
+            CGPoint(x: 100, y: 50),
+            CGPoint(x: 220, y: 210),
+            CGPoint(x: 30, y: 210),
+            CGPoint(x: 100, y: 50)
+        ]
+        for idx in 0..<(corners.count - 1) {
+            let a = corners[idx]
+            let b = corners[idx + 1]
+            for s in 0..<10 {
+                let t = CGFloat(s) / 10.0
+                pts.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+            }
+        }
+        pts.append(corners[0])
+        let stroke = makeStroke(from: pts)
+        let recognized = ShapeAndInkProcessor.recognizeShapeIfApplicable(stroke)
+        XCTAssertNotNil(recognized)
+    }
+
     func testStabilizationPreservesEndpoints() {
         let pts = [
             CGPoint(x: 10, y: 20),

@@ -36,16 +36,8 @@ enum ShapeAndInkProcessor {
         }
 
         // 2a) Polygon simplification via Ramer-Douglas-Peucker
-        var closedPts = pts
-        closedPts.append(first)
-        let simplified = rdpSimplify(closedPts, epsilon: max(8.0, perimeter * 0.038))
-        var vertices = simplified
-        if vertices.count > 1,
-           let vf = vertices.first,
-           let vl = vertices.last,
-           hypot(vf.x - vl.x, vf.y - vl.y) < max(12.0, perimeter * 0.06) {
-            vertices.removeLast()
-        }
+        let epsilon = max(8.0, perimeter * 0.04)
+        let vertices = simplifyClosedPolygon(pts, epsilon: epsilon)
 
         if vertices.count == 3 {
             let triPoints = closedPolygonPoints(vertices: vertices, template: sampled)
@@ -383,6 +375,48 @@ enum ShapeAndInkProcessor {
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
+    private static func pointToSegmentDistance(_ p: CGPoint, from a: CGPoint, to b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let lenSq = dx * dx + dy * dy
+        guard lenSq > 1e-6 else {
+            return hypot(p.x - a.x, p.y - a.y)
+        }
+        let t = max(0.0, min(1.0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
+        let proj = CGPoint(x: a.x + t * dx, y: a.y + t * dy)
+        return hypot(p.x - proj.x, p.y - proj.y)
+    }
+
+    private static func simplifyClosedPolygon(_ pts: [CGPoint], epsilon: CGFloat) -> [CGPoint] {
+        guard let first = pts.first else { return [] }
+        var closedPts = pts
+        closedPts.append(first)
+        var vertices = rdpSimplify(closedPts, epsilon: epsilon)
+        if vertices.count > 1,
+           let vf = vertices.first,
+           let vl = vertices.last,
+           hypot(vf.x - vl.x, vf.y - vl.y) < max(12.0, epsilon * 1.5) {
+            vertices.removeLast()
+        }
+
+        // Prune collinear wrap-around vertices (e.g. if stroke started in the middle of a straight edge)
+        var changed = true
+        while changed && vertices.count > 3 {
+            changed = false
+            for i in 0..<vertices.count {
+                let prev = vertices[(i - 1 + vertices.count) % vertices.count]
+                let curr = vertices[i]
+                let next = vertices[(i + 1) % vertices.count]
+                if pointToSegmentDistance(curr, from: prev, to: next) <= epsilon {
+                    vertices.remove(at: i)
+                    changed = true
+                    break
+                }
+            }
+        }
+        return vertices
+    }
+
     private static func maxPerpendicularDistance(points: [CGPoint], from a: CGPoint, to b: CGPoint) -> CGFloat {
         let dx = b.x - a.x
         let dy = b.y - a.y
@@ -404,7 +438,7 @@ enum ShapeAndInkProcessor {
         var maxIndex = 0
 
         for i in 1..<(points.count - 1) {
-            let dist = maxPerpendicularDistance(points: [points[i]], from: first, to: last)
+            let dist = pointToSegmentDistance(points[i], from: first, to: last)
             if dist > maxDist {
                 maxDist = dist
                 maxIndex = i
