@@ -271,6 +271,38 @@ extension UIColor {
             alpha: CGFloat(a) / 255.0
         )
     }
+
+    var hexString: String {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 1
+
+        if !getRed(&r, green: &g, blue: &b, alpha: &a),
+           let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+           let converted = cgColor.converted(to: srgb, intent: .defaultIntent, options: nil),
+           let components = converted.components {
+            if components.count >= 3 {
+                r = components[0]
+                g = components[1]
+                b = components[2]
+            } else if components.count >= 1 {
+                r = components[0]
+                g = components[0]
+                b = components[0]
+            }
+        }
+
+        let clampedR = min(1.0, max(0.0, r))
+        let clampedG = min(1.0, max(0.0, g))
+        let clampedB = min(1.0, max(0.0, b))
+        return String(
+            format: "#%02X%02X%02X",
+            Int(round(clampedR * 255.0)),
+            Int(round(clampedG * 255.0)),
+            Int(round(clampedB * 255.0))
+        )
+    }
 }
 
 extension Color {

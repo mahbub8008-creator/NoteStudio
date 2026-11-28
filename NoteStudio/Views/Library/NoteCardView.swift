@@ -4,11 +4,13 @@ import UIKit
 struct NoteCardView: View {
     let note: NoteDocument
     let thumbnail: UIImage?
+    var subjects: [SubjectFolder] = []
 
     var onOpen: () -> Void
     var onOpenInNewTab: (() -> Void)? = nil
     var onOpenSideBySide: (() -> Void)? = nil
     var onToggleFavorite: () -> Void
+    var onAssignSubject: ((SubjectFolder?) -> Void)? = nil
     var onDuplicate: () -> Void
     var onExportPDF: () -> Void
     var onExportPackage: () -> Void
@@ -98,6 +100,28 @@ struct NoteCardView: View {
                 }
                 Button(action: onToggleFavorite) {
                     Label(note.isFavorite ? "Remove Favorite" : "Favorite", systemImage: note.isFavorite ? "star.slash" : "star")
+                }
+                if let onAssignSubject {
+                    Menu {
+                        ForEach(subjects) { subject in
+                            Button {
+                                onAssignSubject(subject)
+                            } label: {
+                                Label(
+                                    subject.name,
+                                    systemImage: note.subject?.id == subject.id ? "checkmark" : subject.iconName
+                                )
+                            }
+                        }
+                        Divider()
+                        Button {
+                            onAssignSubject(nil)
+                        } label: {
+                            Label("Unfiled", systemImage: note.subject == nil ? "checkmark" : "doc")
+                        }
+                    } label: {
+                        Label("Save to Subject", systemImage: "folder")
+                    }
                 }
                 Button(action: onDuplicate) {
                     Label("Duplicate", systemImage: "plus.square.on.square")

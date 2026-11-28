@@ -170,32 +170,37 @@ struct FloatingToolbarContainer: View {
     private func dockSnapGuide(for dock: ToolbarDockPosition, in size: CGSize) -> some View {
         let guideColor = Color.accentColor.opacity(0.20)
         let borderColor = Color.accentColor.opacity(0.55)
+        let isExpanded = settings.toolbarContextRowExpanded
+        let horizontalThickness: CGFloat = isExpanded ? 76 : 46
+        let horizontalOffset: CGFloat = isExpanded ? 52 : 37
+        let verticalThickness: CGFloat = isExpanded ? 78 : 48
+        let verticalOffset: CGFloat = isExpanded ? 52 : 37
 
         switch dock {
         case .top:
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(guideColor)
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: min(396, max(240, size.width - 64)), height: 76)
-                .position(x: size.width * 0.5, y: 52)
+                .frame(width: min(396, max(240, size.width - 64)), height: horizontalThickness)
+                .position(x: size.width * 0.5, y: horizontalOffset)
         case .bottom:
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(guideColor)
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: min(396, max(240, size.width - 64)), height: 76)
-                .position(x: size.width * 0.5, y: size.height - 52)
+                .frame(width: min(396, max(240, size.width - 64)), height: horizontalThickness)
+                .position(x: size.width * 0.5, y: size.height - horizontalOffset)
         case .left:
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(guideColor)
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: 78, height: min(396, max(240, size.height - 64)))
-                .position(x: 52, y: size.height * 0.5)
+                .frame(width: verticalThickness, height: min(396, max(240, size.height - 64)))
+                .position(x: verticalOffset, y: size.height * 0.5)
         case .right:
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(guideColor)
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: 78, height: min(396, max(240, size.height - 64)))
-                .position(x: size.width - 52, y: size.height * 0.5)
+                .frame(width: verticalThickness, height: min(396, max(240, size.height - 64)))
+                .position(x: size.width - verticalOffset, y: size.height * 0.5)
         case .floating:
             EmptyView()
         }

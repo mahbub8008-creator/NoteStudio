@@ -1,7 +1,7 @@
 import QuartzCore
 import UIKit
 
-final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate {
+final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPickerViewControllerDelegate {
     var pencilOnly: Bool = true
     var onBecameActive: (() -> Void)?
     var onRequestSelection: ((CGRect) -> CGRect?)?
@@ -121,6 +121,18 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate {
             swatch.addTarget(self, action: #selector(handleColorSwatch(_:)), for: .touchUpInside)
             colorRow.addArrangedSubview(swatch)
         }
+
+        let customColorBtn = UIButton(type: .system)
+        let customConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        customColorBtn.setImage(UIImage(systemName: "plus.circle.fill", withConfiguration: customConfig), for: .normal)
+        customColorBtn.tintColor = .systemBlue
+        customColorBtn.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            customColorBtn.widthAnchor.constraint(equalToConstant: 22),
+            customColorBtn.heightAnchor.constraint(equalToConstant: 22)
+        ])
+        customColorBtn.addTarget(self, action: #selector(handleOpenCustomColorPicker), for: .touchUpInside)
+        colorRow.addArrangedSubview(customColorBtn)
 
         mainStack.addArrangedSubview(buttonsRow)
         mainStack.addArrangedSubview(colorRow)
@@ -328,6 +340,35 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate {
         onRecolorSelection?(quickColors[sender.tag])
         isColorPickerExpanded = false
         layoutSelectionChrome()
+    }
+
+    @objc private func handleOpenCustomColorPicker() {
+        guard let hostVC = nearestViewController() else { return }
+        let picker = UIColorPickerViewController()
+        picker.supportsAlpha = false
+        picker.delegate = self
+        if let popover = picker.popoverPresentationController {
+            popover.sourceView = actionBar
+            popover.sourceRect = actionBar.bounds
+        }
+        hostVC.present(picker, animated: true)
+    }
+
+    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+        onRecolorSelection?(viewController.selectedColor.hexString)
+        isColorPickerExpanded = false
+        layoutSelectionChrome()
+    }
+
+    private func nearestViewController() -> UIViewController? {
+        var responder: UIResponder? = self
+        while let next = responder?.next {
+            if let vc = next as? UIViewController {
+                return vc
+            }
+            responder = next
+        }
+        return nil
     }
 
     @objc private func handleDuplicate() {

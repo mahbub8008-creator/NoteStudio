@@ -51,6 +51,11 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     var onCanvasBecameActive: ((PKCanvasView) -> Void)?
     var onDidEndUsingTool: (() -> Void)?
     var onPencilDoubleTap: (() -> Void)?
+    var onDoubleTapFitToWindow: (() -> Void)? {
+        didSet {
+            doubleTapFitGesture?.isEnabled = (onDoubleTapFitToWindow != nil)
+        }
+    }
     var onStrokeApproachedEdge: ((CGRect) -> Void)?
 
     var highlightStrokes: [HighlightStroke] {
@@ -80,6 +85,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     private var touchTrackerGesture: StrokeHoldTrackerGesture?
     private var highlighterGesture: HighlighterStrokeGesture?
     private var highlightEraserGesture: HighlightEraserGesture?
+    private var doubleTapFitGesture: UITapGestureRecognizer?
 
     private let fallbackUndoManager = UndoManager()
     private var activeUndoManager: UndoManager {
@@ -205,6 +211,18 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         }
         addGestureRecognizer(hlEraser)
         self.highlightEraserGesture = hlEraser
+
+        let doubleTapFit = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTapFit(_:)))
+        doubleTapFit.numberOfTapsRequired = 2
+        doubleTapFit.numberOfTouchesRequired = 1
+        doubleTapFit.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        doubleTapFit.cancelsTouchesInView = false
+        doubleTapFit.delaysTouchesBegan = false
+        doubleTapFit.delaysTouchesEnded = false
+        doubleTapFit.delegate = self
+        doubleTapFit.isEnabled = (onDoubleTapFitToWindow != nil)
+        addGestureRecognizer(doubleTapFit)
+        self.doubleTapFitGesture = doubleTapFit
 
         hoverRingLayer.fillColor = UIColor.clear.cgColor
         hoverRingLayer.strokeColor = UIColor.systemBlue.withAlphaComponent(0.55).cgColor
@@ -809,6 +827,11 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         onPencilDoubleTap?()
     }
 
+    @objc private func handleDoubleTapFit(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        onDoubleTapFitToWindow?()
+    }
+
     // MARK: - Hover Ring & Laser Hover
 
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
@@ -864,10 +887,23 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
     // MARK: - UIGestureRecognizerDelegate
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === doubleTapFitGesture {
+            guard touch.type == .direct else { return false }
+            if touch.view is UIControl || touch.view is UITextView || touch.view is UITextField {
+                return false
+            }
+        }
+        return true
+    }
+
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
+        if gestureRecognizer === doubleTapFitGesture || otherGestureRecognizer === doubleTapFitGesture {
+            return true
+        }
         if gestureRecognizer === touchTrackerGesture || otherGestureRecognizer === touchTrackerGesture {
             return true
         }

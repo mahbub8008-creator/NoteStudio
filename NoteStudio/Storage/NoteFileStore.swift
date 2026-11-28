@@ -58,11 +58,18 @@ struct SingleNotePackageManifest: Codable {
     let note: BackupNoteDTO
 }
 
+struct NoteViewState: Codable, Equatable {
+    var lastPageIndex: Int
+    var lastPageID: UUID?
+}
+
 final class NoteFileStore {
     static let shared = NoteFileStore()
 
     let rootURL: URL
     private let fm = FileManager.default
+    private let viewStateLock = NSLock()
+    private var viewStateCache: [UUID: NoteViewState] = [:]
     private let thumbnailCache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 120
@@ -129,6 +136,10 @@ final class NoteFileStore {
 
     func bookmarksURL(for noteID: UUID) -> URL {
         noteDirectory(for: noteID).appendingPathComponent("bookmarks.json")
+    }
+
+    func viewStateURL(for noteID: UUID) -> URL {
+        noteDirectory(for: noteID).appendingPathComponent("view_state.json")
     }
 
     func mediaURL(noteID: UUID, fileName: String) -> URL {
@@ -270,6 +281,61 @@ final class NoteFileStore {
         return current
     }
 
+    // MARK: - View State (Last Opened Page)
+
+    func loadViewState(for noteID: UUID) -> NoteViewState? {
+        viewStateLock.lock()
+        if let cached = viewStateCache[noteID] {
+            viewStateLock.unlock()
+            return cached
+        }
+        viewStateLock.unlock()
+
+        let url = viewStateURL(for: noteID)
+        guard fm.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let state = try? decoder.decode(NoteViewState.self, from: data) else {
+            return nil
+        }
+
+        viewStateLock.lock()
+        viewStateCache[noteID] = state
+        viewStateLock.unlock()
+        return state
+    }
+
+    func loadLastPageIndex(for note: NoteDocument) -> Int {
+        let pages = note.pages
+        guard !pages.isEmpty else { return 0 }
+        guard let state = loadViewState(for: note.id) else { return 0 }
+
+        if let savedID = state.lastPageID {
+            if pages.indices.contains(state.lastPageIndex),
+               pages[state.lastPageIndex].id == savedID {
+                return state.lastPageIndex
+            }
+            if let movedIndex = pages.firstIndex(where: { $0.id == savedID }) {
+                return movedIndex
+            }
+        }
+        return max(0, min(state.lastPageIndex, pages.count - 1))
+    }
+
+    func saveLastPageIndex(_ pageIndex: Int, pageID: UUID?, for noteID: UUID) {
+        let clamped = max(0, pageIndex)
+        let state = NoteViewState(lastPageIndex: clamped, lastPageID: pageID)
+
+        viewStateLock.lock()
+        viewStateCache[noteID] = state
+        viewStateLock.unlock()
+
+        try? ensureNoteDirectories(for: noteID)
+        let url = viewStateURL(for: noteID)
+        if let data = try? encoder.encode(state) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
     // MARK: - Media & Thumbnails
 
     @discardableResult
@@ -354,6 +420,10 @@ final class NoteFileStore {
         }
         if fm.fileExists(atPath: srcDir.path) {
             try fm.copyItem(at: srcDir, to: dstDir)
+            let copiedViewState = viewStateURL(for: targetID)
+            if fm.fileExists(atPath: copiedViewState.path) {
+                try? fm.removeItem(at: copiedViewState)
+            }
         } else {
             try ensureNoteDirectories(for: targetID)
         }
@@ -361,6 +431,9 @@ final class NoteFileStore {
 
     func deleteNoteBundle(noteID: UUID) {
         thumbnailCache.removeObject(forKey: noteID.uuidString as NSString)
+        viewStateLock.lock()
+        viewStateCache.removeValue(forKey: noteID)
+        viewStateLock.unlock()
         let dir = noteDirectory(for: noteID)
         if fm.fileExists(atPath: dir.path) {
             try? fm.removeItem(at: dir)

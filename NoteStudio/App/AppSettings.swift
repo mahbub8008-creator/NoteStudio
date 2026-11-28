@@ -87,6 +87,14 @@ final class AppSettings {
         didSet { defaults.set(laserTrailDuration, forKey: Keys.laserTrailDuration) }
     }
 
+    var customToolColors: [String] {
+        didSet { defaults.set(customToolColors, forKey: Keys.customToolColors) }
+    }
+
+    var toolbarContextRowExpanded: Bool {
+        didSet { defaults.set(toolbarContextRowExpanded, forKey: Keys.toolbarContextRowExpanded) }
+    }
+
     private enum Keys {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
@@ -108,6 +116,8 @@ final class AppSettings {
         static let laserStyle = "settings.laserStyle"
         static let laserSize = "settings.laserSize"
         static let laserTrailDuration = "settings.laserTrailDuration"
+        static let customToolColors = "settings.customToolColors"
+        static let toolbarContextRowExpanded = "settings.toolbarContextRowExpanded"
     }
 
     init() {
@@ -205,6 +215,14 @@ final class AppSettings {
             self.laserTrailDuration = 0.9
         } else {
             self.laserTrailDuration = defaults.double(forKey: Keys.laserTrailDuration)
+        }
+
+        self.customToolColors = defaults.stringArray(forKey: Keys.customToolColors) ?? []
+
+        if defaults.object(forKey: Keys.toolbarContextRowExpanded) == nil {
+            self.toolbarContextRowExpanded = true
+        } else {
+            self.toolbarContextRowExpanded = defaults.bool(forKey: Keys.toolbarContextRowExpanded)
         }
     }
 }

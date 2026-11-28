@@ -42,6 +42,21 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
 
         context.coordinator.pdfView = pdfView
         context.coordinator.loadingIndicator = spinner
+
+        let doubleTap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleDoubleTapFitToWindow(_:))
+        )
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.numberOfTouchesRequired = 1
+        doubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        doubleTap.cancelsTouchesInView = false
+        doubleTap.delaysTouchesBegan = false
+        doubleTap.delaysTouchesEnded = false
+        doubleTap.delegate = context.coordinator
+        pdfView.addGestureRecognizer(doubleTap)
+        context.coordinator.doubleTapGesture = doubleTap
+
         loadDocumentAsync(into: pdfView, coordinator: context.coordinator)
 
         NotificationCenter.default.addObserver(
@@ -70,7 +85,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             loadDocumentAsync(into: pdfView, coordinator: context.coordinator)
         }
 
-        if let doc = pdfView.document,
+        if !context.coordinator.isApplyingInitialPage,
+           let doc = pdfView.document,
            let targetPage = doc.page(at: currentPageIndex),
            pdfView.currentPage !== targetPage,
            context.coordinator.lastNavigatedPageIndex != currentPageIndex {
@@ -83,6 +99,18 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
+        if !coordinator.isApplyingInitialPage,
+           let doc = uiView.document,
+           let current = uiView.currentPage {
+            let idx = doc.index(for: current)
+            if idx != NSNotFound, coordinator.parent.note.pages.indices.contains(idx) {
+                NoteFileStore.shared.saveLastPageIndex(
+                    idx,
+                    pageID: coordinator.parent.note.pages[idx].id,
+                    for: coordinator.parent.note.id
+                )
+            }
+        }
         coordinator.loadGeneration += 1
         coordinator.formSaveWorkItem?.cancel()
         coordinator.flushAllDirtyOverlayDrawings()
@@ -101,7 +129,6 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         coordinator.loadGeneration += 1
         let expectedGen = coordinator.loadGeneration
         let url = NoteFileStore.shared.sourcePDFURL(for: note.id)
-        let targetPageIndex = currentPageIndex
 
         coordinator.loadingIndicator?.startAnimating()
 
@@ -113,13 +140,54 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                     guard coordinator.loadGeneration == expectedGen else { return }
                     coordinator.loadingIndicator?.stopAnimating()
                     guard let loadedDoc = box.document else { return }
+
+                    let targetIdx = loadedDoc.pageCount > 0
+                        ? max(0, min(coordinator.parent.currentPageIndex, loadedDoc.pageCount - 1))
+                        : 0
+
+                    coordinator.isApplyingInitialPage = true
                     pdfView.document = loadedDoc
-                    if loadedDoc.pageCount > 0 {
-                        let clampedIdx = max(0, min(targetPageIndex, loadedDoc.pageCount - 1))
-                        if let page = loadedDoc.page(at: clampedIdx) {
-                            coordinator.lastNavigatedPageIndex = clampedIdx
-                            pdfView.go(to: page)
+
+                    if loadedDoc.pageCount > 0, let page = loadedDoc.page(at: targetIdx) {
+                        coordinator.lastNavigatedPageIndex = targetIdx
+                        pdfView.layoutIfNeeded()
+                        pdfView.layoutDocumentView()
+                        pdfView.go(to: page)
+
+                        if targetIdx == 0 {
+                            DispatchQueue.main.async {
+                                MainActor.assumeIsolated {
+                                    if coordinator.loadGeneration == expectedGen {
+                                        coordinator.isApplyingInitialPage = false
+                                    }
+                                }
+                            }
+                        } else {
+                            DispatchQueue.main.async {
+                                MainActor.assumeIsolated {
+                                    guard coordinator.loadGeneration == expectedGen else { return }
+                                    pdfView.layoutIfNeeded()
+                                    if let p = pdfView.document?.page(at: targetIdx), pdfView.currentPage !== p {
+                                        pdfView.go(to: p)
+                                    }
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+                                        MainActor.assumeIsolated {
+                                            guard coordinator.loadGeneration == expectedGen else { return }
+                                            if let p = pdfView.document?.page(at: targetIdx), pdfView.currentPage !== p {
+                                                pdfView.go(to: p)
+                                            }
+                                            coordinator.lastNavigatedPageIndex = targetIdx
+                                            coordinator.isApplyingInitialPage = false
+                                            if coordinator.parent.currentPageIndex != targetIdx {
+                                                coordinator.parent.currentPageIndex = targetIdx
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    } else {
+                        coordinator.isApplyingInitialPage = false
                     }
                 }
             }
@@ -127,10 +195,12 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
     }
 
     // NOTE: Coordinator intentionally omits @MainActor class annotation for Objective-C protocol witness compatibility.
-    final class Coordinator: NSObject, PDFPageOverlayViewProvider {
+    final class Coordinator: NSObject, PDFPageOverlayViewProvider, UIGestureRecognizerDelegate {
         var parent: PDFAnnotatedCanvasView
         weak var pdfView: PDFView?
         weak var loadingIndicator: UIActivityIndicatorView?
+        weak var doubleTapGesture: UITapGestureRecognizer?
+        var isApplyingInitialPage = false
         var lastReloadToken: Int = -1
         var lastNavigatedPageIndex: Int = 0
         var loadGeneration: Int = 0
@@ -299,6 +369,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
 
         @objc func handlePageChanged(_ notification: Notification) {
             MainActor.assumeIsolated {
+                guard !isApplyingInitialPage else { return }
                 guard let pdfView,
                       let doc = pdfView.document,
                       let current = pdfView.currentPage else { return }
@@ -308,6 +379,60 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                     parent.currentPageIndex = idx
                 }
             }
+        }
+
+        @objc func handleDoubleTapFitToWindow(_ recognizer: UITapGestureRecognizer) {
+            MainActor.assumeIsolated {
+                guard recognizer.state == .ended,
+                      let pdfView,
+                      pdfView.document != nil else { return }
+                let fitScale = pdfView.scaleFactorForSizeToFit
+                guard fitScale.isFinite && fitScale > 0 else { return }
+                if pdfView.minScaleFactor > fitScale {
+                    pdfView.minScaleFactor = fitScale
+                }
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                    pdfView.scaleFactor = fitScale
+                    pdfView.autoScales = true
+                    pdfView.layoutIfNeeded()
+                }
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if gestureRecognizer === doubleTapGesture {
+                guard touch.type == .direct else { return false }
+                if touch.view is UIControl || touch.view is UITextView || touch.view is UITextField {
+                    return false
+                }
+            }
+            return true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            if gestureRecognizer === doubleTapGesture,
+               let otherTap = otherGestureRecognizer as? UITapGestureRecognizer,
+               otherTap.numberOfTapsRequired == 2 {
+                return true
+            }
+            return false
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            if gestureRecognizer === doubleTapGesture || otherGestureRecognizer === doubleTapGesture {
+                let other = (gestureRecognizer === doubleTapGesture) ? otherGestureRecognizer : gestureRecognizer
+                if let otherTap = other as? UITapGestureRecognizer, otherTap.numberOfTapsRequired == 2 {
+                    return false
+                }
+                return true
+            }
+            return false
         }
 
         @objc func handleAnnotationHit(_ notification: Notification) {

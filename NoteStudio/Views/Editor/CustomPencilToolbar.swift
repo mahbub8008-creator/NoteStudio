@@ -41,13 +41,17 @@ struct CustomPencilToolbar: View {
         }
     }
 
-    private var showsContextRow: Bool {
+    private var hasContextRow: Bool {
         switch session.toolMode {
         case .draw, .tape:
             return true
         case .text, .formAndSelect:
             return false
         }
+    }
+
+    private var showsContextRow: Bool {
+        hasContextRow && settings.toolbarContextRowExpanded
     }
 
     var body: some View {
@@ -137,6 +141,7 @@ struct CustomPencilToolbar: View {
         )
         .shadow(color: .black.opacity(isDragging ? 0.22 : 0.14), radius: isDragging ? 14 : 9, x: 0, y: 4)
         .scaleEffect(isDragging ? 1.02 : 1.0)
+        .animation(.spring(response: 0.25, dampingFraction: 0.85), value: showsContextRow)
     }
 
     private var horizontalPillBody: some View {
@@ -147,6 +152,9 @@ struct CustomPencilToolbar: View {
                 overlayToolsRow
                 hairlineDivider(vertical: true)
                 undoRedoRow
+                if hasContextRow {
+                    contextRowToggleButton
+                }
                 moreUtilitiesMenu
             }
 
@@ -155,8 +163,10 @@ struct CustomPencilToolbar: View {
                     .fill(Color.primary.opacity(0.09))
                     .frame(height: 0.75)
                     .padding(.horizontal, 4)
+                    .transition(.opacity)
 
                 horizontalContextRow
+                    .transition(.opacity)
             }
         }
     }
@@ -169,6 +179,9 @@ struct CustomPencilToolbar: View {
                 overlayToolsRow
                 hairlineDivider(vertical: false)
                 undoRedoRow
+                if hasContextRow {
+                    contextRowToggleButton
+                }
                 moreUtilitiesMenu
             }
 
@@ -177,8 +190,10 @@ struct CustomPencilToolbar: View {
                     .fill(Color.primary.opacity(0.09))
                     .frame(width: 0.75)
                     .padding(.vertical, 4)
+                    .transition(.opacity)
 
                 verticalContextColumn
+                    .transition(.opacity)
             }
         }
     }
@@ -436,6 +451,29 @@ struct CustomPencilToolbar: View {
         }
     }
 
+    private var contextRowToggleButton: some View {
+        let isExpanded = settings.toolbarContextRowExpanded
+        let iconName = isVertical
+            ? (isExpanded ? "chevron.left" : "chevron.right")
+            : (isExpanded ? "chevron.up" : "chevron.down")
+        return Button {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                settings.toolbarContextRowExpanded.toggle()
+            }
+        } label: {
+            Image(systemName: iconName)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 26, height: 28)
+                .background(
+                    !isExpanded ? Color.accentColor.opacity(0.14) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8)
+                )
+                .foregroundStyle(!isExpanded ? Color.accentColor : .secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isExpanded ? "Hide Tool Options" : "Show Tool Options")
+    }
+
     private var moreUtilitiesMenu: some View {
         Menu {
             Button {
@@ -451,6 +489,17 @@ struct CustomPencilToolbar: View {
                 onSnapFeedback(session.snapLastStroke())
             } label: {
                 Label("Snap Shape / Straighten", systemImage: "square.on.circle")
+            }
+
+            Button {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    settings.toolbarContextRowExpanded.toggle()
+                }
+            } label: {
+                Label(
+                    settings.toolbarContextRowExpanded ? "Hide Quick Options" : "Show Quick Options",
+                    systemImage: settings.toolbarContextRowExpanded ? "chevron.up.circle" : "chevron.down.circle"
+                )
             }
 
             Button {
@@ -494,11 +543,15 @@ struct CustomPencilToolbar: View {
         HStack(spacing: 8) {
             if session.toolMode == .tape {
                 HStack(spacing: 7) {
-                    ForEach(tapeColors, id: \.self) { hex in
+                    ForEach(tapeColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.tapeColorHex == hex) {
                             session.tapeColorHex = hex
                         }
                     }
+                    inlineColorPickerButton(
+                        get: { session.tapeColorHex },
+                        set: { session.tapeColorHex = $0 }
+                    )
                 }
                 hairlineDivider(vertical: true)
                 HStack(spacing: 4) {
@@ -510,11 +563,15 @@ struct CustomPencilToolbar: View {
                 }
             } else if session.activeCanvasTool == .highlighter {
                 HStack(spacing: 7) {
-                    ForEach(highlighterColors.prefix(5), id: \.self) { hex in
+                    ForEach(highlighterColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.highlighterColorHex == hex) {
                             session.highlighterColorHex = hex
                         }
                     }
+                    inlineColorPickerButton(
+                        get: { session.highlighterColorHex },
+                        set: { session.highlighterColorHex = $0 }
+                    )
                 }
                 hairlineDivider(vertical: true)
                 HStack(spacing: 5) {
@@ -542,11 +599,15 @@ struct CustomPencilToolbar: View {
                 }
             } else if session.activeCanvasTool == .laser {
                 HStack(spacing: 7) {
-                    ForEach(laserColors, id: \.self) { hex in
+                    ForEach(laserColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.laserColorHex == hex) {
                             session.laserColorHex = hex
                         }
                     }
+                    inlineColorPickerButton(
+                        get: { session.laserColorHex },
+                        set: { session.laserColorHex = $0 }
+                    )
                 }
                 hairlineDivider(vertical: true)
                 HStack(spacing: 4) {
@@ -612,11 +673,15 @@ struct CustomPencilToolbar: View {
             } else {
                 // Pen (default draw)
                 HStack(spacing: 7) {
-                    ForEach(penColors.prefix(5), id: \.self) { hex in
+                    ForEach(penColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.penColorHex == hex) {
                             session.penColorHex = hex
                         }
                     }
+                    inlineColorPickerButton(
+                        get: { session.penColorHex },
+                        set: { session.penColorHex = $0 }
+                    )
                 }
                 hairlineDivider(vertical: true)
                 HStack(spacing: 5) {
@@ -644,17 +709,25 @@ struct CustomPencilToolbar: View {
     private var verticalContextColumn: some View {
         VStack(spacing: 7) {
             if session.toolMode == .tape {
-                ForEach(tapeColors, id: \.self) { hex in
+                ForEach(tapeColors.prefix(4), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.tapeColorHex == hex) {
                         session.tapeColorHex = hex
                     }
                 }
+                inlineColorPickerButton(
+                    get: { session.tapeColorHex },
+                    set: { session.tapeColorHex = $0 }
+                )
             } else if session.activeCanvasTool == .highlighter {
-                ForEach(highlighterColors.prefix(5), id: \.self) { hex in
+                ForEach(highlighterColors.prefix(4), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.highlighterColorHex == hex) {
                         session.highlighterColorHex = hex
                     }
                 }
+                inlineColorPickerButton(
+                    get: { session.highlighterColorHex },
+                    set: { session.highlighterColorHex = $0 }
+                )
                 hairlineDivider(vertical: false)
                 ForEach(highlighterWidths, id: \.self) { w in
                     sizeDot(diameter: max(5, w * 0.38), isSelected: abs(session.highlighterWidth - w) < 2.5) {
@@ -670,11 +743,15 @@ struct CustomPencilToolbar: View {
                     session.highlighterStraightLineMode.toggle()
                 }
             } else if session.activeCanvasTool == .laser {
-                ForEach(laserColors, id: \.self) { hex in
+                ForEach(laserColors.prefix(4), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.laserColorHex == hex) {
                         session.laserColorHex = hex
                     }
                 }
+                inlineColorPickerButton(
+                    get: { session.laserColorHex },
+                    set: { session.laserColorHex = $0 }
+                )
                 hairlineDivider(vertical: false)
                 ForEach(LaserPointerStyle.allCases) { style in
                     compactIconButton(
@@ -721,11 +798,15 @@ struct CustomPencilToolbar: View {
                     }
                 }
             } else {
-                ForEach(penColors.prefix(5), id: \.self) { hex in
+                ForEach(penColors.prefix(4), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.penColorHex == hex) {
                         session.penColorHex = hex
                     }
                 }
+                inlineColorPickerButton(
+                    get: { session.penColorHex },
+                    set: { session.penColorHex = $0 }
+                )
                 hairlineDivider(vertical: false)
                 ForEach(penWidths, id: \.self) { w in
                     sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.penWidth - w) < 0.8) {
@@ -762,6 +843,16 @@ struct CustomPencilToolbar: View {
                 }
                 .padding(.vertical, 4)
 
+                ColorPicker(
+                    "Custom Color",
+                    selection: customColorBinding(get: { session.penColorHex }, set: { session.penColorHex = $0 }),
+                    supportsOpacity: false
+                )
+
+                recentCustomColorsRow(selectedHex: session.penColorHex) { hex in
+                    session.penColorHex = hex
+                }
+
                 VStack(alignment: .leading) {
                     HStack {
                         Text("Stroke Width")
@@ -793,25 +884,11 @@ struct CustomPencilToolbar: View {
                 }
             }
         }
-        .frame(width: 330, height: 470)
+        .frame(width: 330, height: 540)
     }
 
     private var highlighterPopover: some View {
         @Bindable var bindableSession = session
-        let customColorBinding = Binding<Color>(
-            get: { Color(hex: session.highlighterColorHex) },
-            set: { newColor in
-                let ui = UIColor(newColor)
-                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
-                ui.getRed(&r, green: &g, blue: &b, alpha: &a)
-                session.highlighterColorHex = String(
-                    format: "#%02X%02X%02X",
-                    Int(round(r * 255)),
-                    Int(round(g * 255)),
-                    Int(round(b * 255))
-                )
-            }
-        )
 
         return Form {
             Section("Highlighter Color") {
@@ -823,7 +900,14 @@ struct CustomPencilToolbar: View {
                     }
                 }
                 .padding(.vertical, 4)
-                ColorPicker("Custom Color", selection: customColorBinding, supportsOpacity: false)
+                ColorPicker(
+                    "Custom Color",
+                    selection: customColorBinding(get: { session.highlighterColorHex }, set: { session.highlighterColorHex = $0 }),
+                    supportsOpacity: false
+                )
+                recentCustomColorsRow(selectedHex: session.highlighterColorHex) { hex in
+                    session.highlighterColorHex = hex
+                }
             }
 
             Section("Tip & Straight Line") {
@@ -977,20 +1061,6 @@ struct CustomPencilToolbar: View {
 
     private var laserPopover: some View {
         @Bindable var bindableSession = session
-        let customLaserColorBinding = Binding<Color>(
-            get: { Color(hex: session.laserColorHex) },
-            set: { newColor in
-                let ui = UIColor(newColor)
-                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
-                ui.getRed(&r, green: &g, blue: &b, alpha: &a)
-                session.laserColorHex = String(
-                    format: "#%02X%02X%02X",
-                    Int(round(r * 255)),
-                    Int(round(g * 255)),
-                    Int(round(b * 255))
-                )
-            }
-        )
 
         return Form {
             Section("Laser Style") {
@@ -1011,7 +1081,14 @@ struct CustomPencilToolbar: View {
                     }
                 }
                 .padding(.vertical, 4)
-                ColorPicker("Custom Color", selection: customLaserColorBinding, supportsOpacity: false)
+                ColorPicker(
+                    "Custom Color",
+                    selection: customColorBinding(get: { session.laserColorHex }, set: { session.laserColorHex = $0 }),
+                    supportsOpacity: false
+                )
+                recentCustomColorsRow(selectedHex: session.laserColorHex) { hex in
+                    session.laserColorHex = hex
+                }
             }
 
             Section("Pointer Size & Timing") {
@@ -1051,6 +1128,14 @@ struct CustomPencilToolbar: View {
                     }
                 }
                 .padding(.vertical, 4)
+                ColorPicker(
+                    "Custom Color",
+                    selection: customColorBinding(get: { session.tapeColorHex }, set: { session.tapeColorHex = $0 }),
+                    supportsOpacity: false
+                )
+                recentCustomColorsRow(selectedHex: session.tapeColorHex) { hex in
+                    session.tapeColorHex = hex
+                }
             }
 
             Section("Pattern") {
@@ -1062,10 +1147,59 @@ struct CustomPencilToolbar: View {
                 .pickerStyle(.segmented)
             }
         }
-        .frame(width: 300, height: 220)
+        .frame(width: 300, height: 290)
     }
 
     // MARK: - Small UI Atoms
+
+    private func customColorBinding(
+        get: @escaping () -> String,
+        set: @escaping (String) -> Void
+    ) -> Binding<Color> {
+        Binding<Color>(
+            get: { Color(hex: get()) },
+            set: { newColor in
+                let hex = UIColor(newColor).hexString
+                set(hex)
+                session.recordCustomColor(hex)
+            }
+        )
+    }
+
+    private func inlineColorPickerButton(
+        get: @escaping () -> String,
+        set: @escaping (String) -> Void
+    ) -> some View {
+        ColorPicker(
+            "",
+            selection: customColorBinding(get: get, set: set),
+            supportsOpacity: false
+        )
+        .labelsHidden()
+        .scaleEffect(0.84)
+        .frame(width: 24, height: 24)
+        .accessibilityLabel("Custom Color Picker")
+    }
+
+    @ViewBuilder
+    private func recentCustomColorsRow(
+        selectedHex: String,
+        onSelect: @escaping (String) -> Void
+    ) -> some View {
+        if !session.customColors.isEmpty {
+            HStack(spacing: 10) {
+                Text("Recent")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(session.customColors, id: \.self) { hex in
+                    colorDot(hex: hex, isSelected: selectedHex.uppercased() == hex.uppercased()) {
+                        onSelect(hex)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
 
     private var activeToolIconName: String {
         switch session.toolMode {

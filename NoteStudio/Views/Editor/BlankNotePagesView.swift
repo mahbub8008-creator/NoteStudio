@@ -3,6 +3,13 @@ import PencilKit
 import SwiftUI
 import UIKit
 
+private struct BlankPageMidYPreferenceKey: PreferenceKey {
+    static var defaultValue: [Int: CGFloat] = [:]
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 struct BlankNotePagesView: View {
     let note: NoteDocument
     let session: EditorSessionController
@@ -18,79 +25,145 @@ struct BlankNotePagesView: View {
     let onAddPage: () -> Void
     var onPaneFocused: (() -> Void)? = nil
 
+    @State private var suppressAutoScrollForPage: Int? = nil
+    @State private var isRestoringInitialScroll = false
+    @State private var hasAppliedInitialScroll = false
+
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView([.horizontal, .vertical]) {
-                VStack(spacing: 28) {
-                    ForEach(Array(note.pages.enumerated()), id: \.element.id) { index, pageMeta in
-                        let baseSize = pageSize(for: pageMeta)
-                        let scaledW = baseSize.width * zoomScale
-                        let scaledH = baseSize.height * zoomScale
+        GeometryReader { viewportGeo in
+            ScrollViewReader { proxy in
+                ScrollView([.horizontal, .vertical]) {
+                    VStack(spacing: 28) {
+                        ForEach(Array(note.pages.enumerated()), id: \.element.id) { index, pageMeta in
+                            let baseSize = pageSize(for: pageMeta)
+                            let scaledW = baseSize.width * zoomScale
+                            let scaledH = baseSize.height * zoomScale
 
-                        ZStack(alignment: .topLeading) {
-                            BlankPageRepresentable(
-                                noteID: note.id,
-                                pageID: pageMeta.id,
-                                template: pageMeta.templateOverride ?? note.template,
-                                theme: note.theme,
-                                toolMode: toolMode,
-                                settings: settings,
-                                session: session,
-                                onPaneFocused: onPaneFocused
-                            )
+                            ZStack(alignment: .topLeading) {
+                                BlankPageRepresentable(
+                                    noteID: note.id,
+                                    pageID: pageMeta.id,
+                                    template: pageMeta.templateOverride ?? note.template,
+                                    theme: note.theme,
+                                    toolMode: toolMode,
+                                    settings: settings,
+                                    session: session,
+                                    onPaneFocused: onPaneFocused,
+                                    onPageActivated: {
+                                        suppressAutoScrollForPage = index
+                                        currentPageIndex = index
+                                    },
+                                    onDoubleTapFit: {
+                                        fitPageToWindow(viewportWidth: viewportGeo.size.width)
+                                    }
+                                )
+                                .frame(width: baseSize.width, height: baseSize.height)
+
+                                OverlayCanvasLayer(
+                                    noteID: note.id,
+                                    pageSize: baseSize,
+                                    payload: bindingForPage(pageMeta.id),
+                                    toolMode: toolMode,
+                                    tapeColorHex: tapeColorHex,
+                                    tapePattern: tapePattern,
+                                    onChanged: { onPersistPageOverlays(pageMeta.id) }
+                                )
+                            }
                             .frame(width: baseSize.width, height: baseSize.height)
-
-                            OverlayCanvasLayer(
-                                noteID: note.id,
-                                pageSize: baseSize,
-                                payload: bindingForPage(pageMeta.id),
-                                toolMode: toolMode,
-                                tapeColorHex: tapeColorHex,
-                                tapePattern: tapePattern,
-                                onChanged: { onPersistPageOverlays(pageMeta.id) }
+                            .scaleEffect(zoomScale, anchor: .topLeading)
+                            .frame(width: scaledW, height: scaledH, alignment: .topLeading)
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 3)
+                            .overlay(alignment: .bottomTrailing) {
+                                Text("Page \(index + 1)")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .padding(10)
+                            }
+                            .background(
+                                GeometryReader { cardGeo in
+                                    Color.clear.preference(
+                                        key: BlankPageMidYPreferenceKey.self,
+                                        value: [index: cardGeo.frame(in: .named("blankPagesScroll")).midY]
+                                    )
+                                }
                             )
+                            .id(pageMeta.id)
+                            .onTapGesture {
+                                suppressAutoScrollForPage = index
+                                currentPageIndex = index
+                            }
                         }
-                        .frame(width: baseSize.width, height: baseSize.height)
-                        .scaleEffect(zoomScale, anchor: .topLeading)
-                        .frame(width: scaledW, height: scaledH, alignment: .topLeading)
-                        .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 3)
-                        .overlay(alignment: .bottomTrailing) {
-                            Text("Page \(index + 1)")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(.ultraThinMaterial, in: Capsule())
-                                .padding(10)
-                        }
-                        .id(pageMeta.id)
-                        .onTapGesture {
-                            currentPageIndex = index
-                        }
-                    }
 
-                    Button(action: onAddPage) {
-                        Label("Add Page", systemImage: "plus.rectangle.on.rectangle")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 12)
-                            .background(.regularMaterial, in: Capsule())
+                        Button(action: onAddPage) {
+                            Label("Add Page", systemImage: "plus.rectangle.on.rectangle")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 12)
+                                .background(.regularMaterial, in: Capsule())
+                        }
+                        .padding(.bottom, 120)
                     }
-                    .padding(.bottom, 120)
+                    .padding(.horizontal, 32)
+                    .padding(.vertical, 24)
+                    .frame(minWidth: viewportGeo.size.width)
                 }
-                .padding(.horizontal, 32)
-                .padding(.vertical, 24)
-                .frame(minWidth: 760)
-            }
-            .background(Color(.systemGroupedBackground))
-            .onChange(of: currentPageIndex) { _, newIdx in
-                if note.pages.indices.contains(newIdx) {
-                    withAnimation {
-                        proxy.scrollTo(note.pages[newIdx].id, anchor: .top)
+                .coordinateSpace(name: "blankPagesScroll")
+                .background(
+                    Color(.systemGroupedBackground)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            fitPageToWindow(viewportWidth: viewportGeo.size.width)
+                        }
+                )
+                .onPreferenceChange(BlankPageMidYPreferenceKey.self) { positions in
+                    guard hasAppliedInitialScroll, !isRestoringInitialScroll, !positions.isEmpty else { return }
+                    let viewportCenter = viewportGeo.size.height * 0.5
+                    if let closest = positions.min(by: { abs($0.value - viewportCenter) < abs($1.value - viewportCenter) })?.key,
+                       closest != currentPageIndex {
+                        suppressAutoScrollForPage = closest
+                        currentPageIndex = closest
+                    }
+                }
+                .onAppear {
+                    guard !hasAppliedInitialScroll else { return }
+                    hasAppliedInitialScroll = true
+                    if currentPageIndex > 0, note.pages.indices.contains(currentPageIndex) {
+                        let targetID = note.pages[currentPageIndex].id
+                        isRestoringInitialScroll = true
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(targetID, anchor: .top)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                            proxy.scrollTo(targetID, anchor: .top)
+                            isRestoringInitialScroll = false
+                        }
+                    }
+                }
+                .onChange(of: currentPageIndex) { _, newIdx in
+                    if suppressAutoScrollForPage == newIdx {
+                        suppressAutoScrollForPage = nil
+                        return
+                    }
+                    if note.pages.indices.contains(newIdx) {
+                        withAnimation {
+                            proxy.scrollTo(note.pages[newIdx].id, anchor: .top)
+                        }
                     }
                 }
             }
+        }
+    }
+
+    private func fitPageToWindow(viewportWidth: CGFloat) {
+        let activePage = note.pages.indices.contains(currentPageIndex) ? note.pages[currentPageIndex] : nil
+        let baseWidth = activePage.map { pageSize(for: $0).width } ?? PDFService.defaultPageSize.width
+        let target = max(0.5, min(2.5, max(200, viewportWidth - 48) / max(1, baseWidth)))
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            zoomScale = target
         }
     }
 
@@ -118,6 +191,8 @@ private struct BlankPageRepresentable: UIViewRepresentable {
     let settings: AppSettings
     let session: EditorSessionController
     let onPaneFocused: (() -> Void)?
+    let onPageActivated: () -> Void
+    let onDoubleTapFit: () -> Void
 
     func makeUIView(context: Context) -> SinglePageCanvasUIView {
         let view = SinglePageCanvasUIView(pageID: pageID)
@@ -133,6 +208,7 @@ private struct BlankPageRepresentable: UIViewRepresentable {
         }
         view.onCanvasBecameActive = { canvas in
             session.registerCanvas(canvas, singlePageView: view, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
+            onPageActivated()
             onPaneFocused?()
         }
         view.onDidEndUsingTool = {
@@ -141,6 +217,7 @@ private struct BlankPageRepresentable: UIViewRepresentable {
         view.onPencilDoubleTap = {
             session.toggleEraserFromPencilDoubleTap()
         }
+        view.onDoubleTapFitToWindow = onDoubleTapFit
         configureBehavior(view)
         DispatchQueue.main.async {
             session.registerCanvas(view.canvasView, singlePageView: view, pencilOnly: settings.pencilOnlyDrawing, makeActive: false)
@@ -150,6 +227,12 @@ private struct BlankPageRepresentable: UIViewRepresentable {
 
     func updateUIView(_ uiView: SinglePageCanvasUIView, context: Context) {
         uiView.applyTemplate(template, theme: theme)
+        uiView.onDoubleTapFitToWindow = onDoubleTapFit
+        uiView.onCanvasBecameActive = { canvas in
+            session.registerCanvas(canvas, singlePageView: uiView, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
+            onPageActivated()
+            onPaneFocused?()
+        }
         configureBehavior(uiView)
     }
 

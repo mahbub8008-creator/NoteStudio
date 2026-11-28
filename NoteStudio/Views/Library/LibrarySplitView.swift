@@ -135,11 +135,17 @@ struct LibrarySplitView: View {
                                 NoteCardView(
                                     note: note,
                                     thumbnail: NoteFileStore.shared.loadThumbnail(noteID: note.id),
+                                    subjects: subjects,
                                     onOpen: { openNote(note) },
                                     onOpenInNewTab: { openNote(note) },
                                     onOpenSideBySide: { openNote(note, inSideBySide: true) },
                                     onToggleFavorite: {
                                         note.isFavorite.toggle()
+                                        try? modelContext.save()
+                                    },
+                                    onAssignSubject: { targetSubject in
+                                        note.subject = targetSubject
+                                        note.updatedAt = Date()
                                         try? modelContext.save()
                                     },
                                     onDuplicate: { duplicateNote(note) },

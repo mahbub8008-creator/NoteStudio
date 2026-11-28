@@ -247,4 +247,37 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertEqual(deleted.0.strokes.count, 1)
         XCTAssertEqual(deleted.1.count, 1)
     }
+
+    func testUIColorHexStringAndCustomColorHistory() {
+        XCTAssertEqual(UIColor(hex: "#2563EB").hexString, "#2563EB")
+        XCTAssertEqual(UIColor.black.hexString, "#000000")
+        XCTAssertEqual(UIColor.white.hexString, "#FFFFFF")
+
+        let outOfRange = UIColor(red: 1.4, green: -0.2, blue: 0.5, alpha: 1.0)
+        XCTAssertEqual(outOfRange.hexString, "#FF0080")
+
+        let session = EditorSessionController()
+        let palette = ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666", "#777777"]
+        for hex in palette {
+            session.recordCustomColor(hex)
+        }
+        XCTAssertEqual(session.customColors.count, 6)
+        XCTAssertEqual(session.customColors.first, "#777777")
+
+        session.recordCustomColor("#222222")
+        XCTAssertEqual(session.customColors.first, "#222222")
+        XCTAssertEqual(session.customColors.count, 6)
+    }
+
+    func testToolbarContextRowExpandedPersistence() {
+        let settings = AppSettings.shared
+        let initial = settings.toolbarContextRowExpanded
+        defer { settings.toolbarContextRowExpanded = initial }
+
+        settings.toolbarContextRowExpanded = false
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: "settings.toolbarContextRowExpanded"))
+
+        settings.toolbarContextRowExpanded = true
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: "settings.toolbarContextRowExpanded"))
+    }
 }

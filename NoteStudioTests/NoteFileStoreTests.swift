@@ -207,4 +207,80 @@ final class NoteFileStoreTests: XCTestCase {
         store.deleteNoteBundle(noteID: note.id)
         XCTAssertNil(store.loadThumbnail(noteID: note.id))
     }
+
+    @MainActor
+    func testAssignNoteToSubjectPersistence() throws {
+        let schema = Schema([NoteDivider.self, SubjectFolder.self, NoteTag.self, NoteDocument.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+
+        let subjectA = SubjectFolder(name: "Obstetrics", colorHex: "#3B6EF6", iconName: "book.closed.fill", sortOrder: 0)
+        let subjectB = SubjectFolder(name: "Gynecology", colorHex: "#10B981", iconName: "folder.fill", sortOrder: 1)
+        let note = NoteDocument(title: "Clinical Guide", kind: .pdf)
+        context.insert(subjectA)
+        context.insert(subjectB)
+        context.insert(note)
+        try context.save()
+
+        XCTAssertNil(note.subject)
+
+        note.subject = subjectA
+        try context.save()
+        XCTAssertEqual(note.subject?.id, subjectA.id)
+        XCTAssertTrue(subjectA.notes.contains { $0.id == note.id })
+
+        note.subject = subjectB
+        try context.save()
+        XCTAssertEqual(note.subject?.id, subjectB.id)
+        XCTAssertFalse(subjectA.notes.contains { $0.id == note.id })
+        XCTAssertTrue(subjectB.notes.contains { $0.id == note.id })
+
+        note.subject = nil
+        try context.save()
+        XCTAssertNil(note.subject)
+    }
+
+    func testLastOpenedPagePersistenceReorderClampAndCleanup() throws {
+        let p0 = PageMeta(id: UUID())
+        let p1 = PageMeta(id: UUID())
+        let p2 = PageMeta(id: UUID())
+        let noteA = NoteDocument(title: "Note A", kind: .pdf, pages: [p0, p1, p2])
+
+        let b0 = PageMeta(id: UUID())
+        let b1 = PageMeta(id: UUID())
+        let noteB = NoteDocument(title: "Note B", kind: .blank, pages: [b0, b1])
+
+        // Fresh notes default to Page 1 (index 0)
+        XCTAssertEqual(store.loadLastPageIndex(for: noteA), 0)
+        XCTAssertEqual(store.loadLastPageIndex(for: noteB), 0)
+
+        // Open Note A -> go to page 2 -> close -> open Note B -> go to page 1 -> close -> reopen Note A
+        store.saveLastPageIndex(2, pageID: p2.id, for: noteA.id)
+        store.saveLastPageIndex(1, pageID: b1.id, for: noteB.id)
+
+        let diskStore = NoteFileStore(rootURL: tempRoot)
+        XCTAssertEqual(diskStore.loadLastPageIndex(for: noteA), 2)
+        XCTAssertEqual(diskStore.loadLastPageIndex(for: noteB), 1)
+
+        // Reordering pages in Note A keeps tracking p2 by pageID
+        noteA.pages = [p2, p0, p1]
+        XCTAssertEqual(diskStore.loadLastPageIndex(for: noteA), 0)
+
+        // Deleting the tracked page falls back cleanly to clamped index
+        let p3 = PageMeta(id: UUID())
+        let noteC = NoteDocument(title: "Note C", kind: .blank, pages: [p0, p3])
+        store.saveLastPageIndex(5, pageID: UUID(), for: noteC.id)
+        XCTAssertEqual(diskStore.loadLastPageIndex(for: noteC), 1)
+
+        // Duplicating bundle resets view state for the copy
+        let copyID = UUID()
+        try store.duplicateNoteBundle(from: noteA.id, to: copyID)
+        let copyNote = NoteDocument(id: copyID, title: "Copy", kind: .pdf, pages: [p2, p0, p1])
+        XCTAssertEqual(diskStore.loadLastPageIndex(for: copyNote), 0)
+
+        // Deleting note bundle clears saved view state
+        store.deleteNoteBundle(noteID: noteA.id)
+        XCTAssertNil(store.loadViewState(for: noteA.id))
+    }
 }

@@ -189,6 +189,8 @@ final class EditorSessionController {
     var tapeColorHex: String = "#F59E0B"
     var tapePattern: TapePattern = .striped
 
+    var customColors: [String] = AppSettings.shared.customToolColors
+
     var isRulerActive: Bool = false {
         didSet { applyCurrentToolToAllCanvases() }
     }
@@ -322,5 +324,18 @@ final class EditorSessionController {
     @discardableResult
     func snapLastStroke() -> Bool {
         activeSinglePageView?.snapLastStroke() ?? false
+    }
+
+    func recordCustomColor(_ hex: String) {
+        let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let normalized = trimmed.hasPrefix("#") ? trimmed : "#\(trimmed)"
+        guard normalized.count == 7 else { return }
+        var updated = customColors.filter { $0.uppercased() != normalized }
+        updated.insert(normalized, at: 0)
+        if updated.count > 6 {
+            updated = Array(updated.prefix(6))
+        }
+        customColors = updated
+        AppSettings.shared.customToolColors = updated
     }
 }

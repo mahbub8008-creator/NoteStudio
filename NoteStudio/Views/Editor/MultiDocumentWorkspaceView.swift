@@ -158,6 +158,8 @@ struct MultiDocumentWorkspaceView: View {
     let onDismissToLibrary: () -> Void
 
     @Query(sort: \NoteDocument.updatedAt, order: .reverse) private var allNotes: [NoteDocument]
+    @Query(sort: \SubjectFolder.sortOrder) private var subjects: [SubjectFolder]
+    @Query(sort: \NoteDivider.sortOrder) private var dividers: [NoteDivider]
 
     @State private var session = EditorSessionController()
     @State private var primaryBridge = PaneBridge()
@@ -168,6 +170,8 @@ struct MultiDocumentWorkspaceView: View {
     @State private var pageManagerInitialTab: PageNavigatorTab = .pages
     @State private var showAddBookmarkAlert = false
     @State private var newBookmarkTitle = ""
+    @State private var showNewSubjectAlert = false
+    @State private var newSubjectName = ""
     @State private var showStickerPicker = false
     @State private var showSignaturePad = false
     @State private var showScannerSheet = false
@@ -320,6 +324,15 @@ struct MultiDocumentWorkspaceView: View {
         } message: {
             Text(alertMessage ?? "")
         }
+        .alert("New Subject", isPresented: $showNewSubjectAlert) {
+            TextField("Subject Name", text: $newSubjectName)
+            Button("Create & Save") {
+                createSubjectAndAssignFocusedNote()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Create a subject and save the current note into it.")
+        }
         .onAppear {
             sanitizeOpenTabs()
         }
@@ -341,46 +354,6 @@ struct MultiDocumentWorkspaceView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
             }
-
-            Menu {
-                Button {
-                    pickingForSecondaryPane = false
-                    showNotePickerSheet = true
-                } label: {
-                    Label("Open Existing PDF / Note...", systemImage: "folder")
-                }
-                Button {
-                    showMultiImporter = true
-                } label: {
-                    Label("Import Multiple PDFs / Docs...", systemImage: "doc.badge.plus")
-                }
-                Divider()
-                Button {
-                    createAndOpenNote(kind: .blank)
-                } label: {
-                    Label("New Notebook", systemImage: "note.text.badge.plus")
-                }
-                Button {
-                    createAndOpenNote(kind: .whiteboard)
-                } label: {
-                    Label("New Whiteboard", systemImage: "rectangle.3.group")
-                }
-            } label: {
-                Image(systemName: "plus.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(Color.accentColor)
-            }
-
-            Button {
-                toggleSplitView()
-            } label: {
-                Image(systemName: workspace.isSplitActive ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(workspace.isSplitActive ? Color.accentColor : .primary)
-                    .padding(6)
-                    .background(workspace.isSplitActive ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            }
-            .padding(.trailing, 10)
         }
         .background(Color(.secondarySystemBackground))
         .overlay(alignment: .bottom) { Divider() }
@@ -488,7 +461,9 @@ struct MultiDocumentWorkspaceView: View {
                 )
                 .font(.headline)
                 .textFieldStyle(.plain)
-                .frame(minWidth: 120, maxWidth: 260)
+                .frame(minWidth: 120, maxWidth: 240)
+
+                subjectPickerMenu(for: note)
             }
 
             Spacer()
@@ -583,6 +558,84 @@ struct MultiDocumentWorkspaceView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Color(.systemBackground))
+    }
+
+    @ViewBuilder
+    private func subjectPickerMenu(for note: NoteDocument) -> some View {
+        let ungrouped = subjects.filter { $0.divider == nil }
+        Menu {
+            if !ungrouped.isEmpty {
+                ForEach(ungrouped) { subject in
+                    Button {
+                        assignSubject(subject, to: note)
+                    } label: {
+                        Label(
+                            subject.name,
+                            systemImage: note.subject?.id == subject.id ? "checkmark" : subject.iconName
+                        )
+                    }
+                }
+            }
+
+            ForEach(dividers) { divider in
+                let grouped = divider.subjects.sorted { $0.sortOrder < $1.sortOrder }
+                if !grouped.isEmpty {
+                    Section(divider.name) {
+                        ForEach(grouped) { subject in
+                            Button {
+                                assignSubject(subject, to: note)
+                            } label: {
+                                Label(
+                                    subject.name,
+                                    systemImage: note.subject?.id == subject.id ? "checkmark" : subject.iconName
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                assignSubject(nil, to: note)
+            } label: {
+                Label("Unfiled (No Subject)", systemImage: note.subject == nil ? "checkmark" : "doc")
+            }
+
+            Button {
+                newSubjectName = ""
+                showNewSubjectAlert = true
+            } label: {
+                Label("New Subject...", systemImage: "folder.badge.plus")
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: note.subject?.iconName ?? "folder.badge.plus")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(note.subject.map { Color(hex: $0.colorHex) } ?? .secondary)
+                Text(note.subject?.name ?? "Save to Subject")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                note.subject.map { Color(hex: $0.colorHex).opacity(0.13) } ?? Color(.secondarySystemBackground),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(
+                    note.subject.map { Color(hex: $0.colorHex).opacity(0.35) } ?? Color.primary.opacity(0.10),
+                    lineWidth: 0.8
+                )
+            )
+        }
+        .accessibilityLabel("Save note to subject")
     }
 
     private var insertMenu: some View {
@@ -875,6 +928,30 @@ struct MultiDocumentWorkspaceView: View {
         workspace.openNote(note.id, inSecondaryPane: false)
     }
 
+    private func assignSubject(_ subject: SubjectFolder?, to note: NoteDocument) {
+        note.subject = subject
+        note.updatedAt = Date()
+        try? modelContext.save()
+    }
+
+    private func createSubjectAndAssignFocusedNote() {
+        let clean = newSubjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let palette = ["#3B6EF6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#06B6D4"]
+        let created = SubjectFolder(
+            name: clean,
+            colorHex: palette[subjects.count % palette.count],
+            iconName: "folder.fill",
+            sortOrder: subjects.count
+        )
+        modelContext.insert(created)
+        if let note = focusedNote {
+            note.subject = created
+            note.updatedAt = Date()
+        }
+        try? modelContext.save()
+    }
+
     private func toggleBookmarkForCurrentPage() {
         guard let note = focusedNote,
               note.pages.indices.contains(focusedBridge.currentPageIndex) else { return }
@@ -946,10 +1023,27 @@ struct DocumentPaneView: View {
     let onShareURL: (URL) -> Void
     let onError: (String) -> Void
 
-    @State private var currentPageIndex: Int = 0
+    @State private var currentPageIndex: Int
     @State private var zoomScale: CGFloat = 1.0
     @State private var overlaysByPage: [UUID: PageOverlaysPayload] = [:]
     @State private var documentReloadToken: Int = 0
+
+    init(
+        note: NoteDocument,
+        session: EditorSessionController,
+        bridge: PaneBridge,
+        onFocused: @escaping () -> Void,
+        onShareURL: @escaping (URL) -> Void,
+        onError: @escaping (String) -> Void
+    ) {
+        self.note = note
+        self.session = session
+        self.bridge = bridge
+        self.onFocused = onFocused
+        self.onShareURL = onShareURL
+        self.onError = onError
+        self._currentPageIndex = State(initialValue: NoteFileStore.shared.loadLastPageIndex(for: note))
+    }
 
     private var activePageID: UUID {
         if note.pages.indices.contains(currentPageIndex) {
@@ -1012,6 +1106,7 @@ struct DocumentPaneView: View {
         }
         .onChange(of: currentPageIndex) { _, newValue in
             bridge.currentPageIndex = newValue
+            persistLastOpenedPage(newValue)
         }
         .onChange(of: bridge.currentPageIndex) { _, newValue in
             if currentPageIndex != newValue {
@@ -1023,6 +1118,16 @@ struct DocumentPaneView: View {
                 documentReloadToken = newValue
             }
         }
+        .onDisappear {
+            persistLastOpenedPage(currentPageIndex)
+        }
+    }
+
+    private func persistLastOpenedPage(_ pageIndex: Int) {
+        let pages = note.pages
+        guard !pages.isEmpty else { return }
+        let clamped = max(0, min(pageIndex, pages.count - 1))
+        NoteFileStore.shared.saveLastPageIndex(clamped, pageID: pages[clamped].id, for: note.id)
     }
 
     private var modeHelperBanner: some View {

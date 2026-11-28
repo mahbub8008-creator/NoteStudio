@@ -460,6 +460,21 @@ private struct TextBoxContentView: View {
                         onCommit()
                     }
                     .font(.caption2.bold())
+
+                    ColorPicker(
+                        "",
+                        selection: Binding(
+                            get: { Color(hex: box.colorHex) },
+                            set: { newColor in
+                                box.colorHex = UIColor(newColor).hexString
+                                onCommit()
+                            }
+                        ),
+                        supportsOpacity: false
+                    )
+                    .labelsHidden()
+                    .scaleEffect(0.8)
+                    .frame(width: 22, height: 22)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)

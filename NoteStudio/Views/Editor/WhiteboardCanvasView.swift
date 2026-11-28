@@ -121,6 +121,20 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         context.coordinator.pageView = pageView
         context.coordinator.overlayHost = overlayHost
 
+        let doubleTap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleDoubleTapFitToWindow(_:))
+        )
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.numberOfTouchesRequired = 1
+        doubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        doubleTap.cancelsTouchesInView = false
+        doubleTap.delaysTouchesBegan = false
+        doubleTap.delaysTouchesEnded = false
+        doubleTap.delegate = context.coordinator
+        scroll.addGestureRecognizer(doubleTap)
+        context.coordinator.doubleTapGesture = doubleTap
+
         pageView.onDrawingChanged = { [weak coordinator = context.coordinator] drawing in
             try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
             coordinator?.expandCanvasIfNeeded(strokeBounds: drawing.bounds)
@@ -189,11 +203,12 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         )
     }
 
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WhiteboardScrollRepresentable
         weak var scrollView: UIScrollView?
         weak var containerView: UIView?
         weak var pageView: SinglePageCanvasUIView?
+        weak var doubleTapGesture: UITapGestureRecognizer?
         var overlayHost: UIHostingController<OverlayCanvasLayer>?
 
         init(parent: WhiteboardScrollRepresentable) {
@@ -206,6 +221,69 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
             parent.currentZoom = scrollView.zoomScale
+        }
+
+        @objc func handleDoubleTapFitToWindow(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended,
+                  let scrollView,
+                  scrollView.bounds.width > 0,
+                  scrollView.bounds.height > 0 else { return }
+
+            var contentRect = CGRect.null
+            if let pageView {
+                let drawingBounds = pageView.canvasView.drawing.bounds
+                if !drawingBounds.isNull && !drawingBounds.isEmpty {
+                    contentRect = contentRect.union(drawingBounds)
+                }
+                for stroke in pageView.highlightStrokes {
+                    let b = stroke.boundingBox
+                    if !b.isNull && !b.isEmpty {
+                        contentRect = contentRect.union(b)
+                    }
+                }
+            }
+
+            let payload = parent.payload
+            let overlayFrames =
+                payload.textBoxes.map { $0.frame.cgRect } +
+                payload.stickyNotes.map { $0.frame.cgRect } +
+                payload.images.map { $0.frame.cgRect } +
+                payload.stickers.map { $0.frame.cgRect } +
+                payload.tapeStrips.map { $0.frame.cgRect }
+            for frame in overlayFrames where !frame.isNull && !frame.isEmpty {
+                contentRect = contentRect.union(frame)
+            }
+
+            if !contentRect.isNull && !contentRect.isEmpty {
+                let canvasBounds = CGRect(origin: .zero, size: parent.canvasSize)
+                let padded = contentRect.insetBy(dx: -48, dy: -48).intersection(canvasBounds)
+                scrollView.zoom(to: padded.isEmpty ? contentRect : padded, animated: true)
+            } else {
+                let fitW = scrollView.bounds.width / max(1, parent.canvasSize.width)
+                let fitH = scrollView.bounds.height / max(1, parent.canvasSize.height)
+                let fitScale = max(scrollView.minimumZoomScale, min(1.0, min(fitW, fitH)))
+                scrollView.setZoomScale(fitScale, animated: true)
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if gestureRecognizer === doubleTapGesture {
+                guard touch.type == .direct else { return false }
+                if touch.view is UIControl || touch.view is UITextView || touch.view is UITextField {
+                    return false
+                }
+            }
+            return true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            if gestureRecognizer === doubleTapGesture || otherGestureRecognizer === doubleTapGesture {
+                return true
+            }
+            return false
         }
 
         func expandCanvasIfNeeded(strokeBounds: CGRect) {
