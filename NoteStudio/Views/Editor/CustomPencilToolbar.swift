@@ -62,12 +62,23 @@ struct CustomPencilToolbar: View {
         }
     }
 
+    private var toolbarDragGesture: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("floatingWorkspace"))
+            .onChanged { value in
+                onDragChanged?(value.translation)
+            }
+            .onEnded { value in
+                onDragEnded?(value.translation)
+            }
+    }
+
     // MARK: - Collapsed Mini Pill
 
     private var collapsedPill: some View {
         HStack(spacing: 8) {
             dragGripHandle
             Button {
+                guard !isDragging else { return }
                 withAnimation(.spring(duration: 0.25)) {
                     isCollapsed = false
                 }
@@ -100,6 +111,7 @@ struct CustomPencilToolbar: View {
         )
         .shadow(color: .black.opacity(isDragging ? 0.18 : 0.12), radius: isDragging ? 12 : 6, x: 0, y: 3)
         .scaleEffect(isDragging ? 1.03 : 1.0)
+        .simultaneousGesture(toolbarDragGesture)
     }
 
     // MARK: - Compact 2-Tier Floating Pill
@@ -142,6 +154,7 @@ struct CustomPencilToolbar: View {
         .shadow(color: .black.opacity(isDragging ? 0.22 : 0.14), radius: isDragging ? 14 : 9, x: 0, y: 4)
         .scaleEffect(isDragging ? 1.02 : 1.0)
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: showsContextRow)
+        .simultaneousGesture(toolbarDragGesture)
     }
 
     private var horizontalPillBody: some View {
@@ -204,17 +217,8 @@ struct CustomPencilToolbar: View {
         Image(systemName: isVertical ? "circle.grid.3x2.fill" : "circle.grid.2x3.fill")
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
-            .frame(width: isVertical ? 30 : 16, height: isVertical ? 16 : 30)
+            .frame(width: isVertical ? 32 : 22, height: isVertical ? 22 : 32)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 3, coordinateSpace: .named("floatingWorkspace"))
-                    .onChanged { value in
-                        onDragChanged?(value.translation)
-                    }
-                    .onEnded { value in
-                        onDragEnded?(value.translation)
-                    }
-            )
             .onTapGesture(count: 2) {
                 withAnimation(.spring(duration: 0.25)) {
                     isCollapsed.toggle()

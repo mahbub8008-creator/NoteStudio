@@ -21,6 +21,12 @@ final class WorkspaceState {
     var isImportingExternalFile: Bool = false
     var externalImportTitle: String = "Importing Document..."
 
+    private let sessionStore: NoteFileStore?
+
+    init(sessionStore: NoteFileStore? = nil) {
+        self.sessionStore = sessionStore
+    }
+
     var activeNoteID: UUID? {
         if focusedPane == .secondary, let secondaryNoteID {
             return secondaryNoteID
@@ -57,6 +63,7 @@ final class WorkspaceState {
             }
         }
         isPresented = true
+        persistSession()
     }
 
     func openMultipleNotes(_ ids: [UUID]) {
@@ -73,6 +80,7 @@ final class WorkspaceState {
             focusedPane = .primary
         }
         isPresented = true
+        persistSession()
     }
 
     func selectTab(_ id: UUID) {
@@ -89,6 +97,7 @@ final class WorkspaceState {
             primaryNoteID = id
             focusedPane = .primary
         }
+        persistSession()
     }
 
     func openInSplit(_ id: UUID) {
@@ -98,6 +107,7 @@ final class WorkspaceState {
     func closeSplit() {
         secondaryNoteID = nil
         focusedPane = .primary
+        persistSession()
     }
 
     func swapPanes() {
@@ -105,6 +115,7 @@ final class WorkspaceState {
         primaryNoteID = s
         secondaryNoteID = p
         focusedPane = (focusedPane == .primary) ? .secondary : .primary
+        persistSession()
     }
 
     func closeTab(_ id: UUID) {
@@ -127,6 +138,72 @@ final class WorkspaceState {
             secondaryNoteID = nil
             isPresented = false
         }
+        persistSession()
+    }
+
+    func persistSession(to store: NoteFileStore? = nil) {
+        guard let targetStore = store ?? sessionStore else { return }
+        let state = WorkspaceSessionState(
+            openNoteIDs: openNoteIDs,
+            primaryNoteID: primaryNoteID,
+            secondaryNoteID: secondaryNoteID,
+            focusedPaneRaw: focusedPane.rawValue,
+            splitRatio: Double(splitRatio)
+        )
+        targetStore.saveWorkspaceSession(state)
+    }
+
+    @discardableResult
+    func restoreLastSession(
+        validNoteIDs: Set<UUID>,
+        fallbackMostRecentNoteID: UUID? = nil,
+        from store: NoteFileStore? = nil
+    ) -> Bool {
+        let targetStore = store ?? sessionStore ?? .shared
+        if let saved = targetStore.loadWorkspaceSession() {
+            var seen = Set<UUID>()
+            var validOpen: [UUID] = []
+            for id in saved.openNoteIDs where validNoteIDs.contains(id) {
+                if seen.insert(id).inserted {
+                    validOpen.append(id)
+                }
+            }
+            guard !validOpen.isEmpty else {
+                openNoteIDs = []
+                primaryNoteID = nil
+                secondaryNoteID = nil
+                isPresented = false
+                return false
+            }
+
+            openNoteIDs = validOpen
+            if let savedPrimary = saved.primaryNoteID, validOpen.contains(savedPrimary) {
+                primaryNoteID = savedPrimary
+            } else {
+                primaryNoteID = validOpen.first
+            }
+
+            if let savedSecondary = saved.secondaryNoteID,
+               validOpen.contains(savedSecondary),
+               savedSecondary != primaryNoteID {
+                secondaryNoteID = savedSecondary
+            } else {
+                secondaryNoteID = nil
+            }
+
+            let savedPane = WorkspacePane(rawValue: saved.focusedPaneRaw) ?? .primary
+            focusedPane = (savedPane == .secondary && secondaryNoteID != nil) ? .secondary : .primary
+            splitRatio = CGFloat(min(0.72, max(0.28, saved.splitRatio)))
+            isPresented = true
+            persistSession(to: targetStore)
+            return true
+        }
+
+        if let fallbackID = fallbackMostRecentNoteID, validNoteIDs.contains(fallbackID) {
+            openNote(fallbackID, inSecondaryPane: false)
+            return true
+        }
+        return false
     }
 }
 
@@ -884,6 +961,7 @@ struct MultiDocumentWorkspaceView: View {
                 }
                 .onEnded { _ in
                     splitDragStartRatio = nil
+                    workspace.persistSession()
                 }
         )
     }
@@ -903,12 +981,20 @@ struct MultiDocumentWorkspaceView: View {
 
     private func sanitizeOpenTabs() {
         let validIDs = Set(activeNotes.map(\.id))
+        let countBefore = workspace.openNoteIDs.count
+        let primaryBefore = workspace.primaryNoteID
+        let secondaryBefore = workspace.secondaryNoteID
         workspace.openNoteIDs.removeAll { !validIDs.contains($0) }
         if let p = workspace.primaryNoteID, !validIDs.contains(p) {
             workspace.primaryNoteID = workspace.openNoteIDs.first
         }
         if let s = workspace.secondaryNoteID, !validIDs.contains(s) {
             workspace.secondaryNoteID = nil
+        }
+        if workspace.openNoteIDs.count != countBefore
+            || workspace.primaryNoteID != primaryBefore
+            || workspace.secondaryNoteID != secondaryBefore {
+            workspace.persistSession()
         }
     }
 

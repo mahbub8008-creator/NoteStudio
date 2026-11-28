@@ -63,6 +63,28 @@ enum FloatingToolbarLayoutEngine {
             return CGPoint(x: clampedX, y: clampedY)
         }
     }
+
+    static func resolveFreePosition(
+        center: CGPoint,
+        toolbarSize: CGSize,
+        containerSize: CGSize,
+        inset: CGFloat = 6
+    ) -> CGPoint {
+        let w = max(1, containerSize.width)
+        let h = max(1, containerSize.height)
+        let rawNormalized = CGPoint(x: center.x / w, y: center.y / h)
+        let clamped = clampedCenter(
+            for: .floating,
+            normalizedPoint: rawNormalized,
+            toolbarSize: toolbarSize,
+            containerSize: containerSize,
+            inset: inset
+        )
+        return CGPoint(
+            x: min(1.0, max(0.0, clamped.x / w)),
+            y: min(1.0, max(0.0, clamped.y / h))
+        )
+    }
 }
 
 private struct FloatingToolbarSizePreferenceKey: PreferenceKey {
@@ -86,6 +108,8 @@ struct FloatingToolbarContainer: View {
     @State private var dragTranslation: CGSize = .zero
     @State private var isDragging: Bool = false
 
+    private let edgeInset: CGFloat = 6
+
     var body: some View {
         GeometryReader { geo in
             let containerSize = geo.size
@@ -94,33 +118,38 @@ struct FloatingToolbarContainer: View {
                 for: settings.toolbarDockPosition,
                 normalizedPoint: savedNormalized,
                 toolbarSize: toolbarSize,
-                containerSize: containerSize
+                containerSize: containerSize,
+                inset: edgeInset
             )
             let anchorCenter = dragStartCenter ?? baseCenter
-            let liveCenter = CGPoint(
+            let rawLiveCenter = CGPoint(
                 x: anchorCenter.x + dragTranslation.width,
                 y: anchorCenter.y + dragTranslation.height
             )
-            let snapCandidate: ToolbarDockPosition = isDragging
-                ? FloatingToolbarLayoutEngine.resolveDrop(center: liveCenter, containerSize: containerSize).dock
-                : settings.toolbarDockPosition
-            let activeIsVertical = snapCandidate.isVertical
+            let liveCenter = isDragging
+                ? FloatingToolbarLayoutEngine.clampedCenter(
+                    for: .floating,
+                    normalizedPoint: CGPoint(
+                        x: rawLiveCenter.x / max(1, containerSize.width),
+                        y: rawLiveCenter.y / max(1, containerSize.height)
+                    ),
+                    toolbarSize: toolbarSize,
+                    containerSize: containerSize,
+                    inset: edgeInset
+                )
+                : baseCenter
+            let activeDockPosition: ToolbarDockPosition = isDragging ? .floating : settings.toolbarDockPosition
+            let activeIsVertical = activeDockPosition.isVertical
 
             ZStack(alignment: .topLeading) {
-                if isDragging && snapCandidate != .floating {
-                    dockSnapGuide(for: snapCandidate, in: containerSize)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
-
                 CustomPencilToolbar(
                     session: session,
                     isVertical: activeIsVertical,
-                    dockPosition: snapCandidate,
+                    dockPosition: activeDockPosition,
                     isDragging: isDragging,
                     maxAvailableSize: CGSize(
-                        width: max(220, containerSize.width - 28),
-                        height: max(220, containerSize.height - 28)
+                        width: max(220, containerSize.width - edgeInset * 2),
+                        height: max(220, containerSize.height - edgeInset * 2)
                     ),
                     onDragChanged: { translation in
                         if dragStartCenter == nil {
@@ -135,14 +164,16 @@ struct FloatingToolbarContainer: View {
                             x: start.x + translation.width,
                             y: start.y + translation.height
                         )
-                        let resolved = FloatingToolbarLayoutEngine.resolveDrop(
+                        let normalized = FloatingToolbarLayoutEngine.resolveFreePosition(
                             center: finalCenter,
-                            containerSize: containerSize
+                            toolbarSize: toolbarSize,
+                            containerSize: containerSize,
+                            inset: edgeInset
                         )
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                            settings.toolbarDockPosition = resolved.dock
-                            settings.toolbarFloatingX = Double(resolved.normalizedPoint.x)
-                            settings.toolbarFloatingY = Double(resolved.normalizedPoint.y)
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            settings.toolbarDockPosition = .floating
+                            settings.toolbarFloatingX = Double(normalized.x)
+                            settings.toolbarFloatingY = Double(normalized.y)
                             dragStartCenter = nil
                             dragTranslation = .zero
                             isDragging = false
@@ -163,46 +194,6 @@ struct FloatingToolbarContainer: View {
                 .position(liveCenter)
             }
             .frame(width: containerSize.width, height: containerSize.height, alignment: .topLeading)
-        }
-    }
-
-    @ViewBuilder
-    private func dockSnapGuide(for dock: ToolbarDockPosition, in size: CGSize) -> some View {
-        let guideColor = Color.accentColor.opacity(0.20)
-        let borderColor = Color.accentColor.opacity(0.55)
-        let isExpanded = settings.toolbarContextRowExpanded
-        let horizontalThickness: CGFloat = isExpanded ? 76 : 46
-        let horizontalOffset: CGFloat = isExpanded ? 52 : 37
-        let verticalThickness: CGFloat = isExpanded ? 78 : 48
-        let verticalOffset: CGFloat = isExpanded ? 52 : 37
-
-        switch dock {
-        case .top:
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(guideColor)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: min(396, max(240, size.width - 64)), height: horizontalThickness)
-                .position(x: size.width * 0.5, y: horizontalOffset)
-        case .bottom:
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(guideColor)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: min(396, max(240, size.width - 64)), height: horizontalThickness)
-                .position(x: size.width * 0.5, y: size.height - horizontalOffset)
-        case .left:
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(guideColor)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: verticalThickness, height: min(396, max(240, size.height - 64)))
-                .position(x: verticalOffset, y: size.height * 0.5)
-        case .right:
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(guideColor)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: verticalThickness, height: min(396, max(240, size.height - 64)))
-                .position(x: size.width - verticalOffset, y: size.height * 0.5)
-        case .floating:
-            EmptyView()
         }
     }
 }

@@ -63,6 +63,14 @@ struct NoteViewState: Codable, Equatable {
     var lastPageID: UUID?
 }
 
+struct WorkspaceSessionState: Codable, Equatable {
+    var openNoteIDs: [UUID]
+    var primaryNoteID: UUID?
+    var secondaryNoteID: UUID?
+    var focusedPaneRaw: String
+    var splitRatio: Double
+}
+
 final class NoteFileStore {
     static let shared = NoteFileStore()
 
@@ -140,6 +148,10 @@ final class NoteFileStore {
 
     func viewStateURL(for noteID: UUID) -> URL {
         noteDirectory(for: noteID).appendingPathComponent("view_state.json")
+    }
+
+    var workspaceSessionURL: URL {
+        rootURL.appendingPathComponent("workspace_session.json")
     }
 
     func mediaURL(noteID: UUID, fileName: String) -> URL {
@@ -333,6 +345,32 @@ final class NoteFileStore {
         let url = viewStateURL(for: noteID)
         if let data = try? encoder.encode(state) {
             try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    // MARK: - Workspace Session State (Last Opened Notes)
+
+    func loadWorkspaceSession() -> WorkspaceSessionState? {
+        let url = workspaceSessionURL
+        guard fm.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let state = try? decoder.decode(WorkspaceSessionState.self, from: data) else {
+            return nil
+        }
+        return state
+    }
+
+    func saveWorkspaceSession(_ state: WorkspaceSessionState) {
+        try? fm.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        if let data = try? encoder.encode(state) {
+            try? data.write(to: workspaceSessionURL, options: .atomic)
+        }
+    }
+
+    func clearWorkspaceSession() {
+        let url = workspaceSessionURL
+        if fm.fileExists(atPath: url.path) {
+            try? fm.removeItem(at: url)
         }
     }
 

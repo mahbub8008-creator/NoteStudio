@@ -27,7 +27,8 @@ struct LibrarySplitView: View {
     @State private var selectedFilter: LibraryFilter = .allNotes
     @State private var searchText = ""
     @State private var sortOrder: NoteSortOrder = .updatedNewest
-    @State private var workspace = WorkspaceState()
+    @State private var workspace = WorkspaceState(sessionStore: .shared)
+    @State private var hasAttemptedSessionRestore = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     @State private var showNewNoteSheet = false
@@ -285,9 +286,33 @@ struct LibrarySplitView: View {
         .onOpenURL { url in
             handleIncomingURL(url)
         }
+        .onAppear {
+            restoreLastWorkspaceSessionIfNeeded()
+        }
+        .onChange(of: allNotes.count) { _, _ in
+            restoreLastWorkspaceSessionIfNeeded()
+        }
     }
 
     // MARK: - Actions
+
+    private func restoreLastWorkspaceSessionIfNeeded() {
+        guard !hasAttemptedSessionRestore else { return }
+        if workspace.isImportingExternalFile || !workspace.openNoteIDs.isEmpty {
+            hasAttemptedSessionRestore = true
+            return
+        }
+        let active = allNotes.filter { !$0.isTrashed }
+        guard !active.isEmpty else { return }
+        hasAttemptedSessionRestore = true
+
+        let validIDs = Set(active.map(\.id))
+        let mostRecentID = active.max(by: { $0.lastOpenedAt < $1.lastOpenedAt })?.id
+        DispatchQueue.main.async {
+            guard !workspace.isImportingExternalFile, workspace.openNoteIDs.isEmpty else { return }
+            workspace.restoreLastSession(validNoteIDs: validIDs, fallbackMostRecentNoteID: mostRecentID)
+        }
+    }
 
     private func openNote(_ note: NoteDocument, inSideBySide: Bool = false) {
         guard !note.isTrashed else { return }
@@ -350,10 +375,16 @@ struct LibrarySplitView: View {
     private func toggleTrash(_ note: NoteDocument) {
         note.isTrashed.toggle()
         note.trashedAt = note.isTrashed ? Date() : nil
+        if note.isTrashed, workspace.openNoteIDs.contains(note.id) {
+            workspace.closeTab(note.id)
+        }
         try? modelContext.save()
     }
 
     private func deletePermanently(_ note: NoteDocument) {
+        if workspace.openNoteIDs.contains(note.id) {
+            workspace.closeTab(note.id)
+        }
         NoteFileStore.shared.deleteNoteBundle(noteID: note.id)
         modelContext.delete(note)
         try? modelContext.save()

@@ -280,4 +280,34 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         settings.toolbarContextRowExpanded = true
         XCTAssertTrue(UserDefaults.standard.bool(forKey: "settings.toolbarContextRowExpanded"))
     }
+
+    func testFloatingToolbarFreePositionAllowsAnyCornerAndEdge() {
+        let container = CGSize(width: 1024, height: 768)
+        let toolbarSize = CGSize(width: 396, height: 78)
+
+        // Slightly top-left
+        let topLeftNorm = FloatingToolbarLayoutEngine.resolveFreePosition(
+            center: CGPoint(x: 240, y: 60),
+            toolbarSize: toolbarSize,
+            containerSize: container
+        )
+        XCTAssertEqual(topLeftNorm.x * container.width, 240, accuracy: 1.0)
+        XCTAssertEqual(topLeftNorm.y * container.height, 60, accuracy: 1.0)
+
+        // Slightly right-side near edge (clamped smoothly to inset without center snap)
+        let rightSideNorm = FloatingToolbarLayoutEngine.resolveFreePosition(
+            center: CGPoint(x: 990, y: 310),
+            toolbarSize: toolbarSize,
+            containerSize: container
+        )
+        let clampedRight = FloatingToolbarLayoutEngine.clampedCenter(
+            for: .floating,
+            normalizedPoint: rightSideNorm,
+            toolbarSize: toolbarSize,
+            containerSize: container,
+            inset: 6
+        )
+        XCTAssertEqual(clampedRight.x, container.width - 6 - toolbarSize.width * 0.5, accuracy: 1.0)
+        XCTAssertEqual(clampedRight.y, 310, accuracy: 1.0)
+    }
 }

@@ -283,4 +283,50 @@ final class NoteFileStoreTests: XCTestCase {
         store.deleteNoteBundle(noteID: noteA.id)
         XCTAssertNil(store.loadViewState(for: noteA.id))
     }
+
+    func testWorkspaceSessionPersistenceAndRestoreOnLaunch() {
+        let id1 = UUID()
+        let id2 = UUID()
+        let id3 = UUID()
+
+        let ws = WorkspaceState(sessionStore: store)
+        ws.openMultipleNotes([id1, id2, id3])
+        ws.selectTab(id2)
+        ws.splitRatio = 0.42
+        ws.persistSession()
+
+        // Fresh launch with all notes present restores exact open notes & split state
+        let freshStore = NoteFileStore(rootURL: tempRoot)
+        let restored = WorkspaceState(sessionStore: freshStore)
+        let didRestore = restored.restoreLastSession(validNoteIDs: [id1, id2, id3])
+        XCTAssertTrue(didRestore)
+        XCTAssertTrue(restored.isPresented)
+        XCTAssertEqual(restored.openNoteIDs, [id1, id2, id3])
+        XCTAssertEqual(restored.primaryNoteID, id1)
+        XCTAssertEqual(restored.secondaryNoteID, id2)
+        XCTAssertEqual(restored.focusedPane, .secondary)
+        XCTAssertEqual(restored.splitRatio, 0.42, accuracy: 0.001)
+
+        // Deleted/trashed notes are filtered out on restore
+        let filteredRestore = WorkspaceState(sessionStore: freshStore)
+        XCTAssertTrue(filteredRestore.restoreLastSession(validNoteIDs: [id3]))
+        XCTAssertEqual(filteredRestore.openNoteIDs, [id3])
+        XCTAssertEqual(filteredRestore.primaryNoteID, id3)
+        XCTAssertNil(filteredRestore.secondaryNoteID)
+
+        // Explicit close all tabs persists empty state -> relaunch stays in library
+        restored.closeTab(id1)
+        restored.closeTab(id2)
+        restored.closeTab(id3)
+        let emptyRestore = WorkspaceState(sessionStore: freshStore)
+        XCTAssertFalse(emptyRestore.restoreLastSession(validNoteIDs: [id1, id2, id3]))
+        XCTAssertFalse(emptyRestore.isPresented)
+
+        // Upgrade with no saved workspace_session.json falls back to most recently opened note
+        freshStore.clearWorkspaceSession()
+        let fallbackRestore = WorkspaceState(sessionStore: freshStore)
+        XCTAssertTrue(fallbackRestore.restoreLastSession(validNoteIDs: [id1, id2], fallbackMostRecentNoteID: id2))
+        XCTAssertEqual(fallbackRestore.primaryNoteID, id2)
+        XCTAssertTrue(fallbackRestore.isPresented)
+    }
 }
