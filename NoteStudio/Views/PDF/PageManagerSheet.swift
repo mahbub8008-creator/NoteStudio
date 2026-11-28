@@ -66,7 +66,7 @@ struct PageManagerSheet: View {
             VStack(spacing: 0) {
                 Picker("Navigator", selection: $selectedTab) {
                     ForEach(availableTabs) { tab in
-                        Label(tab.displayName, systemImage: tab.iconName).tag(tab)
+                        Text(tab.displayName).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -132,7 +132,7 @@ struct PageManagerSheet: View {
 
     private var navigationTitle: String {
         switch selectedTab {
-        case .pages: return "Pages (\(note.pages.count))"
+        case .pages: return "Pages (\(min(currentPageIndex + 1, max(1, note.pages.count)))/\(note.pages.count))"
         case .bookmarks: return "Bookmarks (\(sortedBookmarks.count))"
         case .outline: return "PDF Outline"
         }
@@ -165,126 +165,163 @@ struct PageManagerSheet: View {
                 .padding(.top, 10)
             }
 
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 18) {
-                    ForEach(Array(note.pages.enumerated()), id: \.element.id) { index, pageMeta in
-                        let pageBookmark = bookmarks.first { $0.pageID == pageMeta.id }
-                        VStack(spacing: 8) {
-                            ZStack(alignment: .topTrailing) {
-                                PageThumbnailView(
-                                    note: note,
-                                    pageIndex: index,
-                                    pageMeta: pageMeta,
-                                    pdfDocument: sharedPDFDocument
-                                )
-                                    .frame(height: 195)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .stroke(
-                                            currentPageIndex == index ? Color.accentColor : Color.primary.opacity(0.15),
-                                            lineWidth: currentPageIndex == index ? 3 : 1
-                                        )
-                                )
-                                .onTapGesture {
-                                    currentPageIndex = index
-                                    dismiss()
-                                }
-
-                            if let pageBookmark {
-                                Image(systemName: "bookmark.fill")
-                                    .font(.title3)
-                                    .foregroundStyle(Color(hex: pageBookmark.colorHex))
-                                    .shadow(color: .black.opacity(0.22), radius: 2, x: 0, y: 1)
-                                    .padding(8)
-                            }
-                        }
-
-                        HStack(spacing: 6) {
-                            Text("Page \(index + 1)")
-                                .font(.caption.weight(.semibold))
-                            Spacer()
-                            Button {
-                                toggleBookmark(for: pageMeta.id, pageIndex: index)
-                            } label: {
-                                Image(systemName: pageBookmark != nil ? "bookmark.fill" : "bookmark")
-                                    .font(.subheadline)
-                                    .foregroundStyle(pageBookmark.map { Color(hex: $0.colorHex) } ?? .secondary)
-                            }
-                            .buttonStyle(.plain)
-
-                            Menu {
-                                Button {
-                                    toggleBookmark(for: pageMeta.id, pageIndex: index)
-                                } label: {
-                                    Label(
-                                        pageBookmark != nil ? "Remove Bookmark" : "Bookmark Page",
-                                        systemImage: pageBookmark != nil ? "bookmark.slash" : "bookmark"
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 18) {
+                        ForEach(Array(note.pages.enumerated()), id: \.element.id) { index, pageMeta in
+                            let pageBookmark = bookmarks.first { $0.pageID == pageMeta.id }
+                            let isCurrent = (currentPageIndex == index)
+                            VStack(spacing: 8) {
+                                ZStack(alignment: .topTrailing) {
+                                    PageThumbnailView(
+                                        note: note,
+                                        pageIndex: index,
+                                        pageMeta: pageMeta,
+                                        pdfDocument: sharedPDFDocument
                                     )
-                                }
-                                Button {
-                                    editingBookmark = pageBookmark ?? PageBookmark(pageID: pageMeta.id, title: "Page \(index + 1)")
-                                } label: {
-                                    Label(
-                                        pageBookmark != nil ? "Edit Bookmark..." : "Add Named Bookmark...",
-                                        systemImage: "pencil"
+                                        .frame(height: 195)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .stroke(
+                                                isCurrent ? Color.accentColor : Color.primary.opacity(0.15),
+                                                lineWidth: isCurrent ? 3 : 1
+                                            )
                                     )
+                                    .overlay(alignment: .topLeading) {
+                                        if isCurrent {
+                                            Text("Current")
+                                                .font(.caption2.weight(.bold))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 3)
+                                                .background(Color.accentColor, in: Capsule())
+                                                .shadow(color: .black.opacity(0.22), radius: 2, x: 0, y: 1)
+                                                .padding(7)
+                                        }
+                                    }
+                                    .onTapGesture {
+                                        currentPageIndex = index
+                                        dismiss()
+                                    }
+
+                                    if let pageBookmark {
+                                        Image(systemName: "bookmark.fill")
+                                            .font(.title3)
+                                            .foregroundStyle(Color(hex: pageBookmark.colorHex))
+                                            .shadow(color: .black.opacity(0.22), radius: 2, x: 0, y: 1)
+                                            .padding(8)
+                                    }
                                 }
-                                Divider()
-                                Button {
-                                    insertBlank(after: index)
-                                } label: {
-                                    Label("Insert Blank After", systemImage: "plus.rectangle")
-                                }
-                                Button {
-                                    duplicate(at: index)
-                                } label: {
-                                    Label("Duplicate", systemImage: "plus.square.on.square")
-                                }
-                                Button {
-                                    rotate(at: index, clockwise: true)
-                                } label: {
-                                    Label("Rotate 90° Right", systemImage: "rotate.right")
-                                }
-                                Button {
-                                    rotate(at: index, clockwise: false)
-                                } label: {
-                                    Label("Rotate 90° Left", systemImage: "rotate.left")
-                                }
-                                if index > 0 {
+
+                                HStack(spacing: 6) {
+                                    Text("Page \(index + 1)")
+                                        .font(.caption.weight(isCurrent ? .bold : .semibold))
+                                        .foregroundStyle(isCurrent ? Color.accentColor : .primary)
+                                    Spacer()
                                     Button {
-                                        move(from: index, to: index - 1)
+                                        toggleBookmark(for: pageMeta.id, pageIndex: index)
                                     } label: {
-                                        Label("Move Earlier", systemImage: "arrow.left")
+                                        Image(systemName: pageBookmark != nil ? "bookmark.fill" : "bookmark")
+                                            .font(.subheadline)
+                                            .foregroundStyle(pageBookmark.map { Color(hex: $0.colorHex) } ?? .secondary)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Menu {
+                                        Button {
+                                            toggleBookmark(for: pageMeta.id, pageIndex: index)
+                                        } label: {
+                                            Label(
+                                                pageBookmark != nil ? "Remove Bookmark" : "Bookmark Page",
+                                                systemImage: pageBookmark != nil ? "bookmark.slash" : "bookmark"
+                                            )
+                                        }
+                                        Button {
+                                            editingBookmark = pageBookmark ?? PageBookmark(pageID: pageMeta.id, title: "Page \(index + 1)")
+                                        } label: {
+                                            Label(
+                                                pageBookmark != nil ? "Edit Bookmark..." : "Add Named Bookmark...",
+                                                systemImage: "pencil"
+                                            )
+                                        }
+                                        Divider()
+                                        Button {
+                                            insertBlank(after: index)
+                                        } label: {
+                                            Label("Insert Blank After", systemImage: "plus.rectangle")
+                                        }
+                                        Button {
+                                            duplicate(at: index)
+                                        } label: {
+                                            Label("Duplicate", systemImage: "plus.square.on.square")
+                                        }
+                                        Button {
+                                            rotate(at: index, clockwise: true)
+                                        } label: {
+                                            Label("Rotate 90° Right", systemImage: "rotate.right")
+                                        }
+                                        Button {
+                                            rotate(at: index, clockwise: false)
+                                        } label: {
+                                            Label("Rotate 90° Left", systemImage: "rotate.left")
+                                        }
+                                        if index > 0 {
+                                            Button {
+                                                move(from: index, to: index - 1)
+                                            } label: {
+                                                Label("Move Earlier", systemImage: "arrow.left")
+                                            }
+                                        }
+                                        if index < note.pages.count - 1 {
+                                            Button {
+                                                move(from: index, to: index + 1)
+                                            } label: {
+                                                Label("Move Later", systemImage: "arrow.right")
+                                            }
+                                        }
+                                        if note.pages.count > 1 {
+                                            Divider()
+                                            Button(role: .destructive) {
+                                                delete(at: index)
+                                            } label: {
+                                                Label("Delete Page", systemImage: "trash")
+                                            }
+                                        }
+                                    } label: {
+                                        Image(systemName: "ellipsis.circle")
+                                            .font(.title3)
                                     }
                                 }
-                                if index < note.pages.count - 1 {
-                                    Button {
-                                        move(from: index, to: index + 1)
-                                    } label: {
-                                        Label("Move Later", systemImage: "arrow.right")
-                                    }
-                                }
-                                if note.pages.count > 1 {
-                                    Divider()
-                                    Button(role: .destructive) {
-                                        delete(at: index)
-                                    } label: {
-                                        Label("Delete Page", systemImage: "trash")
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis.circle")
-                                    .font(.title3)
                             }
+                            .padding(8)
+                            .background(
+                                isCurrent ? Color.accentColor.opacity(0.14) : Color(.secondarySystemGroupedBackground),
+                                in: RoundedRectangle(cornerRadius: 14)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(isCurrent ? Color.accentColor : Color.clear, lineWidth: 2)
+                            )
+                            .id(pageMeta.id)
                         }
                     }
-                    .padding(8)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                    .padding(16)
+                }
+                .onAppear {
+                    scrollToCurrentPage(using: proxy)
+                }
+                .onChange(of: selectedTab) { _, newTab in
+                    if newTab == .pages {
+                        scrollToCurrentPage(using: proxy)
+                    }
+                }
+                .onChange(of: currentPageIndex) { _, _ in
+                    if selectedTab == .pages {
+                        scrollToCurrentPage(using: proxy)
+                    }
                 }
             }
-            .padding(20)
-        }
         }
     }
 
@@ -535,6 +572,17 @@ struct PageManagerSheet: View {
                     self.sharedPDFDocument = box.document
                 }
             }
+        }
+    }
+
+    private func scrollToCurrentPage(using proxy: ScrollViewProxy) {
+        guard note.pages.indices.contains(currentPageIndex) else { return }
+        let targetID = note.pages[currentPageIndex].id
+        DispatchQueue.main.async {
+            proxy.scrollTo(targetID, anchor: .center)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            proxy.scrollTo(targetID, anchor: .center)
         }
     }
 

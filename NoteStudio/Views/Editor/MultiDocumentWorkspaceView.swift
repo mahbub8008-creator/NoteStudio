@@ -1,9 +1,7 @@
 import Observation
-import PhotosUI
 import SwiftData
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 enum WorkspacePane: String, CaseIterable {
     case primary
@@ -229,40 +227,22 @@ final class PaneBridge {
 
 struct MultiDocumentWorkspaceView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(AppSettings.self) private var settings
 
     let workspace: WorkspaceState
     let onDismissToLibrary: () -> Void
 
     @Query(sort: \NoteDocument.updatedAt, order: .reverse) private var allNotes: [NoteDocument]
-    @Query(sort: \SubjectFolder.sortOrder) private var subjects: [SubjectFolder]
-    @Query(sort: \NoteDivider.sortOrder) private var dividers: [NoteDivider]
 
     @State private var session = EditorSessionController()
     @State private var primaryBridge = PaneBridge()
     @State private var secondaryBridge = PaneBridge()
 
-    @State private var showTemplatePopover = false
     @State private var showPageManager = false
-    @State private var pageManagerInitialTab: PageNavigatorTab = .pages
-    @State private var showAddBookmarkAlert = false
-    @State private var newBookmarkTitle = ""
-    @State private var showNewSubjectAlert = false
-    @State private var newSubjectName = ""
-    @State private var showStickerPicker = false
-    @State private var showSignaturePad = false
-    @State private var showScannerSheet = false
-    @State private var showPhotoPicker = false
-    @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var showNotePickerSheet = false
-    @State private var pickingForSecondaryPane = false
-    @State private var showMultiImporter = false
-    @State private var isImporting = false
     @State private var shareItem: ShareURLItem?
     @State private var alertMessage: String?
     @State private var splitDragStartRatio: CGFloat?
-
-    @StateObject private var officeImporter = OfficeImportService()
 
     private var activeNotes: [NoteDocument] {
         allNotes.filter { !$0.isTrashed }
@@ -292,10 +272,21 @@ struct MultiDocumentWorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             tabBarView
-            topActionBar
-            Divider()
             ZStack {
                 workspaceContent
+                    .overlay(alignment: .topLeading) {
+                        leftFloatingPanel
+                            .padding(.leading, 12)
+                            .padding(.top, workspace.isSplitActive ? 36 : 10)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if focusedNote != nil {
+                            rightFloatingPanel
+                                .padding(.trailing, 12)
+                                .padding(.top, workspace.isSplitActive ? 36 : 10)
+                        }
+                    }
+
                 FloatingToolbarContainer(session: session) { snapped in
                     if !snapped {
                         alertMessage = "Draw a highlight stroke or a line, circle, triangle, or rectangle first, then tap Snap Shape (or hold Apple Pencil briefly at the end of a stroke)."
@@ -306,92 +297,14 @@ struct MultiDocumentWorkspaceView: View {
         }
         .background(Color(.systemGroupedBackground))
         .overlay {
-            if isImporting || workspace.isImportingExternalFile {
+            if workspace.isImportingExternalFile {
                 ZStack {
                     Color.black.opacity(0.25).ignoresSafeArea()
-                    ProgressView(workspace.isImportingExternalFile ? workspace.externalImportTitle : "Importing PDFs...")
+                    ProgressView(workspace.externalImportTitle)
                         .padding(24)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
-        }
-        .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
-        .onChange(of: selectedPhotoItem) { _, item in
-            guard let item else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    await MainActor.run {
-                        focusedBridge.insertImageAction?(data, false)
-                        selectedPhotoItem = nil
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showPageManager) {
-            if let note = focusedNote {
-                let bridge = focusedBridge
-                PageManagerSheet(
-                    note: note,
-                    currentPageIndex: Binding(
-                        get: { bridge.currentPageIndex },
-                        set: { bridge.currentPageIndex = $0 }
-                    ),
-                    initialTab: pageManagerInitialTab,
-                    onPagesMutated: {
-                        bridge.documentReloadToken += 1
-                        bridge.pageCount = note.pages.count
-                        bridge.refreshBookmarksAction?()
-                    },
-                    onBookmarksChanged: {
-                        bridge.refreshBookmarksAction?()
-                    }
-                )
-            }
-        }
-        .alert("Add Bookmark", isPresented: $showAddBookmarkAlert) {
-            TextField("Bookmark Title", text: $newBookmarkTitle)
-            Button("Save") {
-                saveNamedBookmarkForCurrentPage()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Save a bookmark for Page \(focusedBridge.currentPageIndex + 1).")
-        }
-        .sheet(isPresented: $showStickerPicker) {
-            StickerPickerSheet { symbol, tintHex in
-                focusedBridge.insertSymbolStickerAction?(symbol, tintHex)
-            } onSelectCustomImageData: { data in
-                focusedBridge.insertCustomStickerAction?(data)
-            }
-        }
-        .sheet(isPresented: $showSignaturePad) {
-            SignaturePadSheet { sigData in
-                focusedBridge.insertImageAction?(sigData, true)
-            }
-        }
-        .sheet(isPresented: $showScannerSheet) {
-            DocumentScannerSheet { images in
-                for img in images {
-                    if let data = img.jpegData(compressionQuality: 0.85) {
-                        focusedBridge.insertImageAction?(data, false)
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showNotePickerSheet) {
-            WorkspaceDocumentPickerSheet(
-                notes: activeNotes,
-                title: pickingForSecondaryPane ? "Open Side-by-Side" : "Open Document in Tab"
-            ) { selected in
-                workspace.openNote(selected.id, inSecondaryPane: pickingForSecondaryPane)
-            }
-        }
-        .fileImporter(
-            isPresented: $showMultiImporter,
-            allowedContentTypes: OfficeImportService.supportedContentTypes,
-            allowsMultipleSelection: true
-        ) { result in
-            handleMultiImport(result)
         }
         .sheet(item: $shareItem) { item in
             ActivityShareSheet(items: [item.url])
@@ -400,15 +313,6 @@ struct MultiDocumentWorkspaceView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(alertMessage ?? "")
-        }
-        .alert("New Subject", isPresented: $showNewSubjectAlert) {
-            TextField("Subject Name", text: $newSubjectName)
-            Button("Create & Save") {
-                createSubjectAndAssignFocusedNote()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Create a subject and save the current note into it.")
         }
         .onAppear {
             sanitizeOpenTabs()
@@ -507,11 +411,10 @@ struct MultiDocumentWorkspaceView: View {
         }
     }
 
-    // MARK: - Top Action Bar
+    // MARK: - Floating Corner Panels
 
-    @ViewBuilder
-    private var topActionBar: some View {
-        HStack(spacing: 12) {
+    private var leftFloatingPanel: some View {
+        floatingPanelChrome {
             Button {
                 for id in workspace.openNoteIDs {
                     if let n = activeNotes.first(where: { $0.id == id }) {
@@ -521,235 +424,73 @@ struct MultiDocumentWorkspaceView: View {
                 try? modelContext.save()
                 onDismissToLibrary()
             } label: {
-                Label("Library", systemImage: "chevron.left")
-                    .font(.subheadline.weight(.semibold))
-            }
-
-            if let note = focusedNote {
-                TextField(
-                    "Note Title",
-                    text: Binding(
-                        get: { note.title },
-                        set: {
-                            note.title = $0
-                            note.updatedAt = Date()
-                        }
-                    )
-                )
-                .font(.headline)
-                .textFieldStyle(.plain)
-                .frame(minWidth: 120, maxWidth: 240)
-
-                subjectPickerMenu(for: note)
-            }
-
-            Spacer()
-
-            insertMenu
-
-            if let note = focusedNote, note.kind != .pdf {
-                Button {
-                    showTemplatePopover = true
-                } label: {
-                    Image(systemName: "doc.plaintext")
-                }
-                .popover(isPresented: $showTemplatePopover) {
-                    templatePopover(for: note)
-                }
-            }
-
-            if let note = focusedNote, note.kind != .whiteboard {
-                let activePageID: UUID? = note.pages.indices.contains(focusedBridge.currentPageIndex)
-                    ? note.pages[focusedBridge.currentPageIndex].id
-                    : nil
-                let activeBookmark = activePageID.flatMap { pid in
-                    focusedBridge.bookmarks.first { $0.pageID == pid }
-                }
-
-                Button {
-                    toggleBookmarkForCurrentPage()
-                } label: {
-                    Image(systemName: activeBookmark != nil ? "bookmark.fill" : "bookmark")
-                        .foregroundStyle(activeBookmark.map { Color(hex: $0.colorHex) } ?? .primary)
-                }
-                .accessibilityLabel(activeBookmark != nil ? "Remove Bookmark" : "Bookmark Page")
-                .contextMenu {
-                    Button {
-                        newBookmarkTitle = activeBookmark?.title ?? "Page \(focusedBridge.currentPageIndex + 1)"
-                        showAddBookmarkAlert = true
-                    } label: {
-                        Label(
-                            activeBookmark != nil ? "Rename Bookmark..." : "Add Named Bookmark...",
-                            systemImage: "bookmark.badge.plus"
-                        )
-                    }
-                    Button {
-                        pageManagerInitialTab = .bookmarks
-                        showPageManager = true
-                    } label: {
-                        Label("Show All Bookmarks", systemImage: "bookmark")
-                    }
-                    if note.kind == .pdf {
-                        Button {
-                            pageManagerInitialTab = .outline
-                            showPageManager = true
-                        } label: {
-                            Label("Show PDF Outline", systemImage: "list.bullet.indent")
-                        }
-                    }
-                }
-
-                if note.kind == .pdf {
-                    Button {
-                        pageManagerInitialTab = .outline
-                        showPageManager = true
-                    } label: {
-                        Image(systemName: "list.bullet.indent")
-                    }
-                    .accessibilityLabel("PDF Outline")
-                }
-
-                Button {
-                    pageManagerInitialTab = .pages
-                    showPageManager = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "square.grid.2x2")
-                        Text("\(focusedBridge.currentPageIndex + 1)/\(note.pages.count)")
-                            .font(.caption.monospacedDigit())
-                    }
-                }
-                .accessibilityLabel("Pages and Navigator")
-            }
-
-            if workspace.isSplitActive {
-                Button {
-                    workspace.swapPanes()
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                }
-            }
-
-            exportMenu
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color(.systemBackground))
-    }
-
-    @ViewBuilder
-    private func subjectPickerMenu(for note: NoteDocument) -> some View {
-        let ungrouped = subjects.filter { $0.divider == nil }
-        Menu {
-            if !ungrouped.isEmpty {
-                ForEach(ungrouped) { subject in
-                    Button {
-                        assignSubject(subject, to: note)
-                    } label: {
-                        Label(
-                            subject.name,
-                            systemImage: note.subject?.id == subject.id ? "checkmark" : subject.iconName
-                        )
-                    }
-                }
-            }
-
-            ForEach(dividers) { divider in
-                let grouped = divider.subjects.sorted { $0.sortOrder < $1.sortOrder }
-                if !grouped.isEmpty {
-                    Section(divider.name) {
-                        ForEach(grouped) { subject in
-                            Button {
-                                assignSubject(subject, to: note)
-                            } label: {
-                                Label(
-                                    subject.name,
-                                    systemImage: note.subject?.id == subject.id ? "checkmark" : subject.iconName
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Divider()
-
-            Button {
-                assignSubject(nil, to: note)
-            } label: {
-                Label("Unfiled (No Subject)", systemImage: note.subject == nil ? "checkmark" : "doc")
-            }
-
-            Button {
-                newSubjectName = ""
-                showNewSubjectAlert = true
-            } label: {
-                Label("New Subject...", systemImage: "folder.badge.plus")
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: note.subject?.iconName ?? "folder.badge.plus")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(note.subject.map { Color(hex: $0.colorHex) } ?? .secondary)
-                Text(note.subject?.name ?? "Save to Subject")
-                    .font(.caption.weight(.semibold))
+                Image(systemName: "house")
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 30)
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(
-                note.subject.map { Color(hex: $0.colorHex).opacity(0.13) } ?? Color(.secondarySystemBackground),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().stroke(
-                    note.subject.map { Color(hex: $0.colorHex).opacity(0.35) } ?? Color.primary.opacity(0.10),
-                    lineWidth: 0.8
-                )
-            )
+            .buttonStyle(.plain)
+            .accessibilityLabel("Home")
         }
-        .accessibilityLabel("Save note to subject")
     }
 
-    private var insertMenu: some View {
-        Menu {
-            Button {
-                focusedBridge.insertTextBoxAction?()
-            } label: {
-                Label("Text Box / Checklist", systemImage: "textbox")
+    private var rightFloatingPanel: some View {
+        floatingPanelChrome {
+            HStack(spacing: 4) {
+                if let note = focusedNote, note.kind != .whiteboard {
+                    let bridge = focusedBridge
+                    Button {
+                        showPageManager = true
+                    } label: {
+                        Image(systemName: "square.grid.2x2")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 32, height: 30)
+                            .contentShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Pages, Bookmarks, and Outline")
+                    .popover(isPresented: $showPageManager, arrowEdge: .top) {
+                        PageManagerSheet(
+                            note: note,
+                            currentPageIndex: Binding(
+                                get: { bridge.currentPageIndex },
+                                set: { bridge.currentPageIndex = $0 }
+                            ),
+                            initialTab: .pages,
+                            onPagesMutated: {
+                                bridge.documentReloadToken += 1
+                                bridge.pageCount = note.pages.count
+                                bridge.refreshBookmarksAction?()
+                            },
+                            onBookmarksChanged: {
+                                bridge.refreshBookmarksAction?()
+                            }
+                        )
+                        .frame(
+                            width: horizontalSizeClass == .compact ? nil : 420,
+                            height: horizontalSizeClass == .compact ? nil : 580
+                        )
+                    }
+                }
+
+                exportMenu
             }
-            Button {
-                focusedBridge.insertStickyNoteAction?()
-            } label: {
-                Label("Sticky Note", systemImage: "note.text")
-            }
-            Button {
-                showPhotoPicker = true
-            } label: {
-                Label("Photo from Library", systemImage: "photo")
-            }
-            Button {
-                showScannerSheet = true
-            } label: {
-                Label("Scan Document", systemImage: "doc.viewfinder")
-            }
-            Button {
-                showStickerPicker = true
-            } label: {
-                Label("Sticker", systemImage: "face.smiling")
-            }
-            Button {
-                showSignaturePad = true
-            } label: {
-                Label("Signature", systemImage: "signature")
-            }
-        } label: {
-            Label("Insert", systemImage: "plus.circle")
         }
+    }
+
+    private func floatingPanelChrome<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Color(.systemBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.primary.opacity(0.12), lineWidth: 0.8)
+            )
+            .shadow(color: .black.opacity(0.14), radius: 9, x: 0, y: 4)
     }
 
     private var exportMenu: some View {
@@ -771,50 +512,12 @@ struct MultiDocumentWorkspaceView: View {
             }
         } label: {
             Image(systemName: "square.and.arrow.up")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 32, height: 30)
+                .contentShape(RoundedRectangle(cornerRadius: 8))
         }
-    }
-
-    private func templatePopover(for note: NoteDocument) -> some View {
-        Form {
-            Section("Paper Template") {
-                Picker(
-                    "Template",
-                    selection: Binding(
-                        get: { note.template },
-                        set: {
-                            note.template = $0
-                            note.updatedAt = Date()
-                            try? modelContext.save()
-                        }
-                    )
-                ) {
-                    ForEach(PaperTemplate.allCases) { t in
-                        Label(t.displayName, systemImage: t.iconName).tag(t)
-                    }
-                }
-                .pickerStyle(.inline)
-            }
-
-            Section("Paper Theme") {
-                Picker(
-                    "Theme",
-                    selection: Binding(
-                        get: { note.theme },
-                        set: {
-                            note.theme = $0
-                            note.updatedAt = Date()
-                            try? modelContext.save()
-                        }
-                    )
-                ) {
-                    ForEach(PaperTheme.allCases) { th in
-                        Text(th.displayName).tag(th)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-        }
-        .frame(width: 320, height: 450)
+        .accessibilityLabel("Share")
     }
 
     // MARK: - Main Workspace Content (Single or Side-by-Side Split)
@@ -968,17 +671,6 @@ struct MultiDocumentWorkspaceView: View {
 
     // MARK: - Helpers
 
-    private func toggleSplitView() {
-        if workspace.isSplitActive {
-            workspace.closeSplit()
-        } else if let otherID = workspace.openNoteIDs.first(where: { $0 != workspace.primaryNoteID }) {
-            workspace.openInSplit(otherID)
-        } else {
-            pickingForSecondaryPane = true
-            showNotePickerSheet = true
-        }
-    }
-
     private func sanitizeOpenTabs() {
         let validIDs = Set(activeNotes.map(\.id))
         let countBefore = workspace.openNoteIDs.count
@@ -995,103 +687,6 @@ struct MultiDocumentWorkspaceView: View {
             || workspace.primaryNoteID != primaryBefore
             || workspace.secondaryNoteID != secondaryBefore {
             workspace.persistSession()
-        }
-    }
-
-    private func createAndOpenNote(kind: NoteKind) {
-        let note = NoteDocument(
-            title: kind == .whiteboard
-                ? "Whiteboard \(Date().formatted(date: .abbreviated, time: .shortened))"
-                : "Note \(Date().formatted(date: .abbreviated, time: .shortened))",
-            kind: kind,
-            template: kind == .whiteboard ? .dotted : settings.defaultTemplate,
-            theme: settings.defaultTheme
-        )
-        modelContext.insert(note)
-        try? modelContext.save()
-        try? NoteFileStore.shared.ensureNoteDirectories(for: note.id)
-        PDFService.refreshThumbnail(for: note)
-        workspace.openNote(note.id, inSecondaryPane: false)
-    }
-
-    private func assignSubject(_ subject: SubjectFolder?, to note: NoteDocument) {
-        note.subject = subject
-        note.updatedAt = Date()
-        try? modelContext.save()
-    }
-
-    private func createSubjectAndAssignFocusedNote() {
-        let clean = newSubjectName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        let palette = ["#3B6EF6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#06B6D4"]
-        let created = SubjectFolder(
-            name: clean,
-            colorHex: palette[subjects.count % palette.count],
-            iconName: "folder.fill",
-            sortOrder: subjects.count
-        )
-        modelContext.insert(created)
-        if let note = focusedNote {
-            note.subject = created
-            note.updatedAt = Date()
-        }
-        try? modelContext.save()
-    }
-
-    private func toggleBookmarkForCurrentPage() {
-        guard let note = focusedNote,
-              note.pages.indices.contains(focusedBridge.currentPageIndex) else { return }
-        let pageID = note.pages[focusedBridge.currentPageIndex].id
-        do {
-            let updated = try NoteFileStore.shared.toggleBookmark(
-                noteID: note.id,
-                pageID: pageID,
-                defaultTitle: "Page \(focusedBridge.currentPageIndex + 1)"
-            )
-            focusedBridge.bookmarks = updated
-        } catch {
-            alertMessage = error.localizedDescription
-        }
-    }
-
-    private func saveNamedBookmarkForCurrentPage() {
-        guard let note = focusedNote,
-              note.pages.indices.contains(focusedBridge.currentPageIndex) else { return }
-        let pageID = note.pages[focusedBridge.currentPageIndex].id
-        let cleanTitle = newBookmarkTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = cleanTitle.isEmpty ? "Page \(focusedBridge.currentPageIndex + 1)" : cleanTitle
-        var bookmark = focusedBridge.bookmarks.first { $0.pageID == pageID }
-            ?? PageBookmark(pageID: pageID, title: title)
-        bookmark.title = title
-        do {
-            focusedBridge.bookmarks = try NoteFileStore.shared.upsertBookmark(bookmark, noteID: note.id)
-        } catch {
-            alertMessage = error.localizedDescription
-        }
-    }
-
-    private func handleMultiImport(_ result: Result<[URL], Error>) {
-        switch result {
-        case .failure(let error):
-            alertMessage = error.localizedDescription
-        case .success(let urls):
-            guard !urls.isEmpty else { return }
-            isImporting = true
-            Task { @MainActor in
-                defer { isImporting = false }
-                var importedIDs: [UUID] = []
-                for url in urls {
-                    do {
-                        let doc = try await officeImporter.importDocument(from: url, subject: nil, context: modelContext)
-                        importedIDs.append(doc.id)
-                    } catch {
-                        alertMessage = error.localizedDescription
-                    }
-                }
-                if !importedIDs.isEmpty {
-                    workspace.openMultipleNotes(importedIDs)
-                }
-            }
         }
     }
 }
@@ -1371,51 +966,6 @@ struct DocumentPaneView: View {
             onShareURL(url)
         } catch {
             onError(error.localizedDescription)
-        }
-    }
-}
-
-private struct WorkspaceDocumentPickerSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let notes: [NoteDocument]
-    let title: String
-    let onSelect: (NoteDocument) -> Void
-
-    @State private var query = ""
-
-    private var filtered: [NoteDocument] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return notes }
-        return notes.filter { $0.title.lowercased().contains(q) }
-    }
-
-    var body: some View {
-        NavigationStack {
-            List(filtered) { note in
-                Button {
-                    onSelect(note)
-                    dismiss()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: note.kind.iconName)
-                            .foregroundStyle(Color.accentColor)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(note.title).foregroundStyle(.primary)
-                            Text("\(note.kind.displayName) • \(note.pages.count) page(s)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                }
-            }
-            .searchable(text: $query, prompt: "Search PDFs & notes")
-            .navigationTitle(title)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
         }
     }
 }
