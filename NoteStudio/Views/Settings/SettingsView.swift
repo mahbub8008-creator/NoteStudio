@@ -70,6 +70,14 @@ struct SettingsView: View {
                             Text(target.displayName).tag(target)
                         }
                     }
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Default Eraser Size")
+                            Spacer()
+                            Text("\(Int(settings.eraserWidth)) pt").foregroundStyle(.secondary)
+                        }
+                        Slider(value: $bindableSettings.eraserWidth, in: 6...64, step: 1)
+                    }
                     Picker("Default Lasso Mode", selection: $bindableSettings.lassoMode) {
                         ForEach(LassoMode.allCases) { mode in
                             Label(mode.displayName, systemImage: mode.iconName).tag(mode)

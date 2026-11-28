@@ -67,12 +67,20 @@ final class AppSettings {
         didSet { defaults.set(eraserTarget.rawValue, forKey: Keys.eraserTarget) }
     }
 
+    var eraserWidth: Double {
+        didSet { defaults.set(eraserWidth, forKey: Keys.eraserWidth) }
+    }
+
     var lassoMode: LassoMode {
         didSet { defaults.set(lassoMode.rawValue, forKey: Keys.lassoMode) }
     }
 
     var laserStyle: LaserPointerStyle {
         didSet { defaults.set(laserStyle.rawValue, forKey: Keys.laserStyle) }
+    }
+
+    var laserSize: Double {
+        didSet { defaults.set(laserSize, forKey: Keys.laserSize) }
     }
 
     var laserTrailDuration: Double {
@@ -95,8 +103,10 @@ final class AppSettings {
         static let highlighterTipStyle = "settings.highlighterTipStyle"
         static let highlighterStraightLineMode = "settings.highlighterStraightLineMode"
         static let eraserTarget = "settings.eraserTarget"
+        static let eraserWidth = "settings.eraserWidth"
         static let lassoMode = "settings.lassoMode"
         static let laserStyle = "settings.laserStyle"
+        static let laserSize = "settings.laserSize"
         static let laserTrailDuration = "settings.laserTrailDuration"
     }
 
@@ -173,14 +183,26 @@ final class AppSettings {
         let targetRaw = defaults.string(forKey: Keys.eraserTarget) ?? EraserTarget.all.rawValue
         self.eraserTarget = EraserTarget(rawValue: targetRaw) ?? .all
 
+        if defaults.object(forKey: Keys.eraserWidth) == nil {
+            self.eraserWidth = 18.0
+        } else {
+            self.eraserWidth = defaults.double(forKey: Keys.eraserWidth)
+        }
+
         let lassoRaw = defaults.string(forKey: Keys.lassoMode) ?? LassoMode.freeform.rawValue
         self.lassoMode = LassoMode(rawValue: lassoRaw) ?? .freeform
 
         let laserRaw = defaults.string(forKey: Keys.laserStyle) ?? LaserPointerStyle.trail.rawValue
         self.laserStyle = LaserPointerStyle(rawValue: laserRaw) ?? .trail
 
+        if defaults.object(forKey: Keys.laserSize) == nil {
+            self.laserSize = 14.0
+        } else {
+            self.laserSize = defaults.double(forKey: Keys.laserSize)
+        }
+
         if defaults.object(forKey: Keys.laserTrailDuration) == nil {
-            self.laserTrailDuration = 1.2
+            self.laserTrailDuration = 0.9
         } else {
             self.laserTrailDuration = defaults.double(forKey: Keys.laserTrailDuration)
         }

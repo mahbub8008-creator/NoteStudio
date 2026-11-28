@@ -158,10 +158,10 @@ struct LibrarySplitView: View {
             .navigationTitle(navigationTitle)
             .searchable(text: $searchText, prompt: "Search titles, tags, or PDF text")
             .overlay {
-                if isImporting {
+                if isImporting || workspace.isImportingExternalFile {
                     ZStack {
                         Color.black.opacity(0.25).ignoresSafeArea()
-                        ProgressView("Importing Document...")
+                        ProgressView(workspace.isImportingExternalFile ? workspace.externalImportTitle : "Importing Document...")
                             .padding(24)
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                     }
@@ -275,6 +275,9 @@ struct LibrarySplitView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(alertMessage ?? "")
+        }
+        .onOpenURL { url in
+            handleIncomingURL(url)
         }
     }
 
@@ -414,6 +417,25 @@ struct LibrarySplitView: View {
                 let imported = try NoteFileStore.shared.importNotePackage(from: url, into: currentSubject, context: modelContext)
                 PDFService.refreshThumbnail(for: imported)
                 openNote(imported)
+            } catch {
+                alertMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func handleIncomingURL(_ url: URL) {
+        workspace.externalImportTitle = "Opening \(url.lastPathComponent)..."
+        workspace.isImportingExternalFile = true
+        Task { @MainActor in
+            defer { workspace.isImportingExternalFile = false }
+            do {
+                let note = try await IncomingFileRouter.importIncomingFile(
+                    at: url,
+                    subject: currentSubject,
+                    officeImporter: officeImporter,
+                    context: modelContext
+                )
+                workspace.openNote(note.id, inSecondaryPane: false)
             } catch {
                 alertMessage = error.localizedDescription
             }

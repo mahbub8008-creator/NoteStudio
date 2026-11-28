@@ -194,5 +194,23 @@ final class ShapeAndInkProcessorTests: XCTestCase {
         )
         XCTAssertEqual(pixelErased.count, 2)
         XCTAssertEqual(pixelErased[0].tipStyle, .flat)
+
+        // Larger eraser radius reaches an adjacent highlight stroke; smaller radius preserves it
+        let offsetEraserPt = [CGPoint(x: 140, y: 128)]
+        let smallRadiusKept = HighlightStrokeProcessor.eraseStrokes(
+            [stroke],
+            along: offsetEraserPt,
+            style: .vector,
+            eraserRadius: 6
+        )
+        XCTAssertEqual(smallRadiusKept.count, 1)
+
+        let largeRadiusRemoved = HighlightStrokeProcessor.eraseStrokes(
+            [stroke],
+            along: offsetEraserPt,
+            style: .vector,
+            eraserRadius: 24
+        )
+        XCTAssertTrue(largeRadiusRemoved.isEmpty)
     }
 }

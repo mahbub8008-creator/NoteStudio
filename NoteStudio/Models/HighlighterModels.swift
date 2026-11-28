@@ -128,22 +128,25 @@ enum EraserTarget: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 enum LaserPointerStyle: String, Codable, CaseIterable, Identifiable, Sendable {
-    case dot
     case trail
+    case hold
+    case dot
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
+        case .trail: return "Tail"
+        case .hold: return "Hold"
         case .dot: return "Dot"
-        case .trail: return "Trail"
         }
     }
 
     var iconName: String {
         switch self {
-        case .dot: return "smallcircle.filled.circle"
         case .trail: return "scribble.variable"
+        case .hold: return "scribble"
+        case .dot: return "smallcircle.filled.circle"
         }
     }
 }

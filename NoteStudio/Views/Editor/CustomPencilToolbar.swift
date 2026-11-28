@@ -29,6 +29,7 @@ struct CustomPencilToolbar: View {
 
     private let penWidths: [CGFloat] = [2.0, 4.0, 8.0]
     private let highlighterWidths: [CGFloat] = [12.0, 20.0, 32.0]
+    private let eraserWidths: [CGFloat] = [10.0, 22.0, 42.0]
 
     private var popoverArrowEdge: Edge {
         switch dockPosition {
@@ -594,8 +595,16 @@ struct CustomPencilToolbar: View {
                 }
                 hairlineDivider(vertical: true)
                 HStack(spacing: 4) {
+                    ForEach(eraserWidths, id: \.self) { w in
+                        sizeDot(diameter: max(5, min(14, w * 0.32)), isSelected: abs(session.eraserWidth - w) < 5.0) {
+                            session.eraserWidth = w
+                        }
+                    }
+                }
+                hairlineDivider(vertical: true)
+                HStack(spacing: 3) {
                     ForEach(EraserTarget.allCases) { target in
-                        compactChip(target == .highlighterOnly ? "HL" : target.displayName, isSelected: session.eraserTarget == target) {
+                        compactChip(target == .highlighterOnly ? "HL" : (target == .inkOnly ? "Ink" : "All"), isSelected: session.eraserTarget == target) {
                             session.eraserTarget = target
                         }
                     }
@@ -704,6 +713,12 @@ struct CustomPencilToolbar: View {
                     size: CGSize(width: 26, height: 26)
                 ) {
                     session.eraserStyle = .bitmap
+                }
+                hairlineDivider(vertical: false)
+                ForEach(eraserWidths, id: \.self) { w in
+                    sizeDot(diameter: max(5, min(14, w * 0.32)), isSelected: abs(session.eraserWidth - w) < 5.0) {
+                        session.eraserWidth = w
+                    }
                 }
             } else {
                 ForEach(penColors.prefix(5), id: \.self) { hex in
@@ -880,6 +895,36 @@ struct CustomPencilToolbar: View {
                 .pickerStyle(.segmented)
             }
 
+            Section("Eraser Size") {
+                HStack(spacing: 12) {
+                    ForEach([8.0, 16.0, 28.0, 44.0], id: \.self) { preset in
+                        Button {
+                            session.eraserWidth = preset
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(abs(session.eraserWidth - preset) < 4.0 ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12))
+                                    .frame(width: 34, height: 34)
+                                Circle()
+                                    .fill(abs(session.eraserWidth - preset) < 4.0 ? Color.accentColor : Color.primary)
+                                    .frame(width: max(5, min(20, preset * 0.42)), height: max(5, min(20, preset * 0.42)))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text("Width")
+                        Spacer()
+                        Text("\(Int(session.eraserWidth)) pt").foregroundStyle(.secondary)
+                    }
+                    Slider(value: $bindableSession.eraserWidth, in: 6...64, step: 1)
+                }
+            }
+
             Section("Erase Target") {
                 Picker("Target", selection: $bindableSession.eraserTarget) {
                     ForEach(EraserTarget.allCases) { target in
@@ -896,7 +941,7 @@ struct CustomPencilToolbar: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 320, height: 320)
+        .frame(width: 320, height: 430)
     }
 
     private var lassoPopover: some View {
@@ -932,6 +977,21 @@ struct CustomPencilToolbar: View {
 
     private var laserPopover: some View {
         @Bindable var bindableSession = session
+        let customLaserColorBinding = Binding<Color>(
+            get: { Color(hex: session.laserColorHex) },
+            set: { newColor in
+                let ui = UIColor(newColor)
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+                ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+                session.laserColorHex = String(
+                    format: "#%02X%02X%02X",
+                    Int(round(r * 255)),
+                    Int(round(g * 255)),
+                    Int(round(b * 255))
+                )
+            }
+        )
+
         return Form {
             Section("Laser Style") {
                 Picker("Style", selection: $bindableSession.laserStyle) {
@@ -951,20 +1011,32 @@ struct CustomPencilToolbar: View {
                     }
                 }
                 .padding(.vertical, 4)
+                ColorPicker("Custom Color", selection: customLaserColorBinding, supportsOpacity: false)
             }
 
-            Section("Fade Timing") {
+            Section("Pointer Size & Timing") {
                 VStack(alignment: .leading) {
                     HStack {
-                        Text("Trail Duration")
+                        Text("Pointer Size")
                         Spacer()
-                        Text(String(format: "%.1f s", session.laserTrailDuration)).foregroundStyle(.secondary)
+                        Text("\(Int(session.laserSize)) pt").foregroundStyle(.secondary)
                     }
-                    Slider(value: $bindableSession.laserTrailDuration, in: 0.6...2.5, step: 0.1)
+                    Slider(value: $bindableSession.laserSize, in: 8...24, step: 1)
+                }
+
+                if session.laserStyle != .dot {
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Trail Duration")
+                            Spacer()
+                            Text(String(format: "%.1f s", session.laserTrailDuration)).foregroundStyle(.secondary)
+                        }
+                        Slider(value: $bindableSession.laserTrailDuration, in: 0.4...2.5, step: 0.1)
+                    }
                 }
             }
         }
-        .frame(width: 310, height: 300)
+        .frame(width: 310, height: 390)
     }
 
     private var tapePopover: some View {

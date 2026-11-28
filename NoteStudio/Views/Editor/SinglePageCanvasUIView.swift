@@ -40,6 +40,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
     var eraserStyle: EraserStyle = .vector
     var eraserTarget: EraserTarget = .all
+    var eraserWidth: CGFloat = 18.0
 
     var lassoMode: LassoMode = .freeform
     var lassoIncludeInk: Bool = true
@@ -268,6 +269,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
         eraserStyle = session.eraserStyle
         eraserTarget = session.eraserTarget
+        eraserWidth = session.eraserWidth
 
         lassoMode = session.lassoMode
         lassoIncludeInk = session.lassoIncludeInk
@@ -275,6 +277,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
         laserView.laserStyle = session.laserStyle
         laserView.laserColor = UIColor(hex: session.laserColorHex)
+        laserView.laserSize = session.laserSize
         laserView.trailDuration = session.laserTrailDuration
 
         canvasView.tool = session.currentPKTool
@@ -513,7 +516,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
     @objc private func handleHighlightEraserGesture(_ recognizer: HighlightEraserGesture) {
         let pt = recognizer.location(in: self)
-        let radius: CGFloat = 12.0
+        let radius = max(4.0, eraserWidth * 0.5)
 
         switch recognizer.state {
         case .began:
@@ -834,7 +837,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
                 width = max(8, highlighterWidth)
                 hoverRingLayer.strokeColor = UIColor(hex: highlighterColorHex).withAlphaComponent(0.75).cgColor
             case .eraser:
-                width = 18
+                width = max(8.0, eraserWidth)
                 hoverRingLayer.strokeColor = UIColor.systemGray.withAlphaComponent(0.65).cgColor
             case .lasso:
                 width = 14

@@ -139,6 +139,13 @@ final class EditorSessionController {
         }
     }
 
+    var eraserWidth: CGFloat = CGFloat(AppSettings.shared.eraserWidth) {
+        didSet {
+            AppSettings.shared.eraserWidth = Double(eraserWidth)
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
     var lassoMode: LassoMode = AppSettings.shared.lassoMode {
         didSet {
             AppSettings.shared.lassoMode = lassoMode
@@ -163,6 +170,13 @@ final class EditorSessionController {
 
     var laserColorHex: String = "#FF2D55" {
         didSet { applyCurrentToolToAllCanvases() }
+    }
+
+    var laserSize: CGFloat = CGFloat(AppSettings.shared.laserSize) {
+        didSet {
+            AppSettings.shared.laserSize = Double(laserSize)
+            applyCurrentToolToAllCanvases()
+        }
     }
 
     var laserTrailDuration: Double = AppSettings.shared.laserTrailDuration {
@@ -190,7 +204,11 @@ final class EditorSessionController {
                 width: highlighterWidth
             )
         case .eraser:
-            return PKEraserTool(eraserStyle == .vector ? .vector : .bitmap)
+            let eraserType: PKEraserTool.EraserType = (eraserStyle == .vector) ? .vector : .bitmap
+            let minW = PKEraserTool.minimumWidth(for: eraserType)
+            let maxW = PKEraserTool.maximumWidth(for: eraserType)
+            let clamped = min(maxW, max(minW, eraserWidth))
+            return PKEraserTool(eraserType, width: clamped)
         case .lasso, .laser:
             return PKLassoTool()
         }

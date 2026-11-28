@@ -18,6 +18,8 @@ final class WorkspaceState {
     var focusedPane: WorkspacePane = .primary
     var splitRatio: CGFloat = 0.5
     var isPresented: Bool = false
+    var isImportingExternalFile: Bool = false
+    var externalImportTitle: String = "Importing Document..."
 
     var activeNoteID: UUID? {
         if focusedPane == .secondary, let secondaryNoteID {
@@ -223,10 +225,10 @@ struct MultiDocumentWorkspaceView: View {
         }
         .background(Color(.systemGroupedBackground))
         .overlay {
-            if isImporting {
+            if isImporting || workspace.isImportingExternalFile {
                 ZStack {
                     Color.black.opacity(0.25).ignoresSafeArea()
-                    ProgressView("Importing PDFs...")
+                    ProgressView(workspace.isImportingExternalFile ? workspace.externalImportTitle : "Importing PDFs...")
                         .padding(24)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }

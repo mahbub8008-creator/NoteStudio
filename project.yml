@@ -51,6 +51,42 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF Document
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
+          - CFBundleTypeName: NoteStudio Note Package
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - com.notestudio.package
+          - CFBundleTypeName: Office Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.openxmlformats.wordprocessingml.document
+              - com.microsoft.word.doc
+              - org.openxmlformats.presentationml.presentation
+              - com.microsoft.powerpoint.ppt
+              - org.openxmlformats.spreadsheetml.sheet
+              - com.microsoft.excel.xls
+          - CFBundleTypeName: Text Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.rtf
+              - com.apple.rtfd
+              - public.plain-text
+              - public.html
+          - CFBundleTypeName: Image Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.jpeg
+              - public.png
+              - public.heic
         NSCameraUsageDescription: "NoteStudio uses the camera to scan documents and capture photos for your notes."
         NSPhotoLibraryUsageDescription: "NoteStudio accesses your photo library to insert photos and custom stickers."
         NSPhotoLibraryAddUsageDescription: "NoteStudio saves exported pages to your photo library."

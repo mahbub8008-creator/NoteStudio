@@ -88,9 +88,15 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertTrue(session.currentPKTool is PKLassoTool)
 
         session.selectCanvasTool(.laser)
-        session.laserStyle = .dot
+        session.laserStyle = .trail
         XCTAssertEqual(session.activeCanvasTool, .laser)
+        XCTAssertEqual(session.laserStyle, .trail)
+        session.laserStyle = .hold
+        XCTAssertEqual(session.laserStyle, .hold)
+        session.laserStyle = .dot
         XCTAssertEqual(session.laserStyle, .dot)
+        session.laserSize = 18.0
+        XCTAssertEqual(session.laserSize, 18.0)
 
         session.selectCanvasTool(.highlighter)
         session.highlighterTipStyle = .flat
@@ -157,6 +163,35 @@ final class WorkspaceAndToolbarTests: XCTestCase {
             containerSize: container
         )
         XCTAssertEqual(rightCentered.y, container.height * 0.5, accuracy: 0.01)
+    }
+
+    func testEraserSizeConfiguresPKEraserToolWidth() {
+        let session = EditorSessionController()
+        session.selectCanvasTool(.eraser)
+
+        session.eraserStyle = .vector
+        session.eraserWidth = 34.0
+        if let eraser = session.currentPKTool as? PKEraserTool {
+            let expected = min(
+                PKEraserTool.maximumWidth(for: .vector),
+                max(PKEraserTool.minimumWidth(for: .vector), 34.0)
+            )
+            XCTAssertEqual(eraser.width, expected, accuracy: 0.1)
+        } else {
+            XCTFail("Expected PKEraserTool for vector eraser")
+        }
+
+        session.eraserStyle = .bitmap
+        session.eraserWidth = 48.0
+        if let eraser = session.currentPKTool as? PKEraserTool {
+            let expected = min(
+                PKEraserTool.maximumWidth(for: .bitmap),
+                max(PKEraserTool.minimumWidth(for: .bitmap), 48.0)
+            )
+            XCTAssertEqual(eraser.width, expected, accuracy: 0.1)
+        } else {
+            XCTFail("Expected PKEraserTool for bitmap eraser")
+        }
     }
 
     func testBoxLassoSelectionEngineSelectTranslateScaleRecolorDuplicateDelete() {

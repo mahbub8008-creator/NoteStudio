@@ -169,4 +169,38 @@ final class PDFServiceTests: XCTestCase {
             )
         )
     }
+
+    @MainActor
+    func testIncomingFileRouterClassificationAndImport() async throws {
+        XCTAssertEqual(IncomingFileRouter.classify(url: URL(fileURLWithPath: "/tmp/Guide.PDF")), .pdf)
+        XCTAssertEqual(IncomingFileRouter.classify(url: URL(fileURLWithPath: "/tmp/Deck.notestudio")), .notePackage)
+        XCTAssertEqual(IncomingFileRouter.classify(url: URL(fileURLWithPath: "/tmp/Notes.docx")), .officeOrText)
+        XCTAssertEqual(IncomingFileRouter.classify(url: URL(fileURLWithPath: "/tmp/Readme.txt")), .officeOrText)
+        XCTAssertEqual(IncomingFileRouter.classify(url: URL(fileURLWithPath: "/tmp/Page.png")), .image)
+        XCTAssertEqual(IncomingFileRouter.classify(url: URL(fileURLWithPath: "/tmp/Archive.bin")), .unsupported)
+
+        XCTAssertTrue(IncomingFileRouter.shouldCleanupInboxCopy(at: URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/123/Documents/Inbox/Guide.pdf")))
+        XCTAssertFalse(IncomingFileRouter.shouldCleanupInboxCopy(at: URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/123/Documents/Guide.pdf")))
+
+        let doc = PDFDocument()
+        doc.insert(PDFPage(), at: 0)
+        doc.insert(PDFPage(), at: 1)
+        let incomingURL = tempRoot.appendingPathComponent("SharedGuide.pdf")
+        XCTAssertTrue(doc.write(to: incomingURL))
+
+        let schema = Schema([NoteDivider.self, SubjectFolder.self, NoteTag.self, NoteDocument.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let importer = OfficeImportService()
+
+        let imported = try await IncomingFileRouter.importIncomingFile(
+            at: incomingURL,
+            officeImporter: importer,
+            store: store,
+            context: container.mainContext
+        )
+        XCTAssertEqual(imported.title, "SharedGuide")
+        XCTAssertEqual(imported.kind, .pdf)
+        XCTAssertEqual(imported.pages.count, 2)
+    }
 }
