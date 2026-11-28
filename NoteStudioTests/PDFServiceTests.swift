@@ -203,4 +203,101 @@ final class PDFServiceTests: XCTestCase {
         XCTAssertEqual(imported.kind, .pdf)
         XCTAssertEqual(imported.pages.count, 2)
     }
+
+    @MainActor
+    func testIndividualPDFPageFitWidthScaleAndClamping() throws {
+        // 1. Mixed-width PDF pages via UIGraphicsPDFRenderer
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage(withBounds: CGRect(x: 0, y: 0, width: 400, height: 800), pageInfo: [:])
+            ctx.beginPage(withBounds: CGRect(x: 0, y: 0, width: 1200, height: 800), pageInfo: [:])
+        }
+        let doc = try XCTUnwrap(PDFDocument(data: pdfData))
+        let narrowPage = try XCTUnwrap(doc.page(at: 0))
+        let widePage = try XCTUnwrap(doc.page(at: 1))
+
+        let narrowScale = try XCTUnwrap(
+            PDFAnnotatedCanvasView.fitWidthScaleFactor(
+                for: narrowPage,
+                availableWidth: 800,
+                displayBox: .mediaBox,
+                horizontalMargins: 8
+            )
+        )
+        let wideScale = try XCTUnwrap(
+            PDFAnnotatedCanvasView.fitWidthScaleFactor(
+                for: widePage,
+                availableWidth: 800,
+                displayBox: .mediaBox,
+                horizontalMargins: 8
+            )
+        )
+        XCTAssertEqual(narrowScale, 800.0 / 408.0, accuracy: 0.0001)
+        XCTAssertEqual(wideScale, 800.0 / 1208.0, accuracy: 0.0001)
+        XCTAssertGreaterThan(narrowScale, wideScale)
+
+        // 2. Page rotation handling
+        let rotatedPage = PDFPage()
+        rotatedPage.setBounds(CGRect(x: 0, y: 0, width: 612, height: 792), for: .mediaBox)
+        for angle in [90, 270, -90] {
+            rotatedPage.rotation = angle
+            let visual = PDFAnnotatedCanvasView.visualPageSize(for: rotatedPage, displayBox: .mediaBox)
+            XCTAssertEqual(visual.width, 792, accuracy: 0.001)
+            XCTAssertEqual(visual.height, 612, accuracy: 0.001)
+            let rotatedScale = try XCTUnwrap(
+                PDFAnnotatedCanvasView.fitWidthScaleFactor(
+                    for: rotatedPage,
+                    availableWidth: 792,
+                    displayBox: .mediaBox
+                )
+            )
+            XCTAssertEqual(rotatedScale, 1.0, accuracy: 0.0001)
+        }
+        rotatedPage.rotation = 180
+        let rotated180 = PDFAnnotatedCanvasView.visualPageSize(for: rotatedPage, displayBox: .mediaBox)
+        XCTAssertEqual(rotated180.width, 612, accuracy: 0.001)
+        XCTAssertEqual(rotated180.height, 792, accuracy: 0.001)
+
+        // 3. Crop box smaller than media box
+        let croppedPage = PDFPage()
+        croppedPage.setBounds(CGRect(x: 0, y: 0, width: 612, height: 792), for: .mediaBox)
+        croppedPage.setBounds(CGRect(x: 50, y: 50, width: 300, height: 500), for: .cropBox)
+        let croppedScale = try XCTUnwrap(
+            PDFAnnotatedCanvasView.fitWidthScaleFactor(
+                for: croppedPage,
+                availableWidth: 600,
+                displayBox: .cropBox
+            )
+        )
+        XCTAssertEqual(croppedScale, 2.0, accuracy: 0.0001)
+
+        // 4. Invalid/zero availableWidth
+        XCTAssertNil(PDFAnnotatedCanvasView.fitWidthScaleFactor(for: narrowPage, availableWidth: 0))
+        XCTAssertNil(PDFAnnotatedCanvasView.fitWidthScaleFactor(for: narrowPage, availableWidth: -120))
+        XCTAssertNil(PDFAnnotatedCanvasView.fitWidthScaleFactor(for: narrowPage, availableWidth: .nan))
+
+        // 5. Point & contentOffset clamping
+        let rect = CGRect(x: 50, y: 40, width: 300, height: 500)
+        XCTAssertEqual(PDFAnnotatedCanvasView.clampedPoint(CGPoint(x: 10, y: 600), in: rect), CGPoint(x: 50, y: 540))
+        XCTAssertEqual(PDFAnnotatedCanvasView.clampedPoint(CGPoint(x: 400, y: 10), in: rect), CGPoint(x: 350, y: 40))
+
+        let insets = UIEdgeInsets(top: 12, left: 20, bottom: 16, right: 24)
+        let widerOffset = PDFAnnotatedCanvasView.clampedContentOffset(
+            CGPoint(x: 999, y: -50),
+            contentSize: CGSize(width: 1400, height: 2000),
+            boundsSize: CGSize(width: 800, height: 1000),
+            adjustedContentInset: insets
+        )
+        XCTAssertEqual(widerOffset.x, 624, accuracy: 0.001)
+        XCTAssertEqual(widerOffset.y, -12, accuracy: 0.001)
+
+        let narrowerOffset = PDFAnnotatedCanvasView.clampedContentOffset(
+            CGPoint(x: 500, y: 1500),
+            contentSize: CGSize(width: 600, height: 800),
+            boundsSize: CGSize(width: 800, height: 1000),
+            adjustedContentInset: insets
+        )
+        XCTAssertEqual(narrowerOffset.x, -20, accuracy: 0.001)
+        XCTAssertEqual(narrowerOffset.y, -12, accuracy: 0.001)
+    }
 }

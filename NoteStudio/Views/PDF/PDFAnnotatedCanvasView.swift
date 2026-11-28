@@ -194,6 +194,67 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         }
     }
 
+    static func visualPageSize(for page: PDFPage, displayBox: PDFDisplayBox = .cropBox) -> CGSize {
+        var box = page.bounds(for: displayBox)
+        if box.width <= 0 || box.height <= 0 {
+            box = page.bounds(for: .mediaBox)
+        }
+        let normalizedRotation = ((page.rotation % 360) + 360) % 360
+        if normalizedRotation == 90 || normalizedRotation == 270 {
+            return CGSize(width: box.height, height: box.width)
+        }
+        return box.size
+    }
+
+    static func fitWidthScaleFactor(
+        for page: PDFPage,
+        availableWidth: CGFloat,
+        displayBox: PDFDisplayBox = .cropBox,
+        horizontalMargins: CGFloat = 0
+    ) -> CGFloat? {
+        guard availableWidth.isFinite, availableWidth > 0 else { return nil }
+        let pageWidth = visualPageSize(for: page, displayBox: displayBox).width
+        let totalPageWidth = pageWidth + max(0, horizontalMargins)
+        guard pageWidth.isFinite, pageWidth > 0, totalPageWidth > 0 else { return nil }
+        let scale = availableWidth / totalPageWidth
+        guard scale.isFinite, scale > 0 else { return nil }
+        return min(max(scale, 0.05), 20.0)
+    }
+
+    static func clampedPoint(_ point: CGPoint, in rect: CGRect) -> CGPoint {
+        CGPoint(
+            x: min(max(point.x, rect.minX), rect.maxX),
+            y: min(max(point.y, rect.minY), rect.maxY)
+        )
+    }
+
+    static func clampedContentOffset(
+        _ desired: CGPoint,
+        contentSize: CGSize,
+        boundsSize: CGSize,
+        adjustedContentInset: UIEdgeInsets
+    ) -> CGPoint {
+        let minX = -adjustedContentInset.left
+        let maxX = max(minX, contentSize.width - boundsSize.width + adjustedContentInset.right)
+        let minY = -adjustedContentInset.top
+        let maxY = max(minY, contentSize.height - boundsSize.height + adjustedContentInset.bottom)
+        return CGPoint(
+            x: min(max(desired.x, minX), maxX),
+            y: min(max(desired.y, minY), maxY)
+        )
+    }
+
+    static func enclosingScrollView(in pdfView: PDFView) -> UIScrollView? {
+        var current = pdfView.documentView?.superview
+        while let view = current, view !== pdfView {
+            if let scrollView = view as? UIScrollView {
+                return scrollView
+            }
+            current = view.superview
+        }
+        return pdfView.subviews.first { ($0 is UIScrollView) && !($0 is PKCanvasView) } as? UIScrollView
+    }
+
     // NOTE: Coordinator intentionally omits @MainActor class annotation for Objective-C protocol witness compatibility.
     final class Coordinator: NSObject, PDFPageOverlayViewProvider, UIGestureRecognizerDelegate {
         var parent: PDFAnnotatedCanvasView
@@ -386,15 +447,74 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 guard recognizer.state == .ended,
                       let pdfView,
                       pdfView.document != nil else { return }
-                let fitScale = pdfView.scaleFactorForSizeToFit
-                guard fitScale.isFinite && fitScale > 0 else { return }
-                if pdfView.minScaleFactor > fitScale {
-                    pdfView.minScaleFactor = fitScale
+
+                let tapPoint = recognizer.location(in: pdfView)
+                guard let targetPage = pdfView.page(for: tapPoint, nearest: true) ?? pdfView.currentPage else {
+                    return
                 }
+
+                let displayBox = pdfView.displayBox
+                var pageBounds = targetPage.bounds(for: displayBox)
+                if pageBounds.width <= 0 || pageBounds.height <= 0 {
+                    pageBounds = targetPage.bounds(for: .mediaBox)
+                }
+
+                let visibleBounds = pdfView.bounds.inset(by: pdfView.safeAreaInsets)
+                let horizontalMargins: CGFloat = pdfView.displaysPageBreaks
+                    ? (pdfView.pageBreakMargins.left + pdfView.pageBreakMargins.right)
+                    : 0
+
+                let fitScale = PDFAnnotatedCanvasView.fitWidthScaleFactor(
+                    for: targetPage,
+                    availableWidth: visibleBounds.width,
+                    displayBox: displayBox,
+                    horizontalMargins: horizontalMargins
+                ) ?? pdfView.scaleFactorForSizeToFit
+
+                guard fitScale.isFinite && fitScale > 0 else { return }
+
+                let wholeDocFit = pdfView.scaleFactorForSizeToFit
+                let requiredMin = (wholeDocFit.isFinite && wholeDocFit > 0)
+                    ? min(fitScale, wholeDocFit)
+                    : fitScale
+                if pdfView.minScaleFactor > requiredMin {
+                    pdfView.minScaleFactor = requiredMin
+                }
+                if pdfView.maxScaleFactor < fitScale {
+                    pdfView.maxScaleFactor = fitScale
+                }
+
+                let tapOnPage = pdfView.convert(tapPoint, to: targetPage)
+                let anchorOnPage = PDFAnnotatedCanvasView.clampedPoint(tapOnPage, in: pageBounds)
+                let scrollView = PDFAnnotatedCanvasView.enclosingScrollView(in: pdfView)
+                if let scrollView {
+                    scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+                }
+
+                pdfView.autoScales = false
                 UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
                     pdfView.scaleFactor = fitScale
-                    pdfView.autoScales = true
                     pdfView.layoutIfNeeded()
+
+                    if let scrollView {
+                        scrollView.layoutIfNeeded()
+                        let pageRectInView = pdfView.convert(pageBounds, from: targetPage)
+                        let anchorInView = pdfView.convert(anchorOnPage, from: targetPage)
+                        if pageRectInView.midX.isFinite, anchorInView.y.isFinite {
+                            let desiredOffset = CGPoint(
+                                x: scrollView.contentOffset.x + (pageRectInView.midX - visibleBounds.midX),
+                                y: scrollView.contentOffset.y + (anchorInView.y - tapPoint.y)
+                            )
+                            scrollView.contentOffset = PDFAnnotatedCanvasView.clampedContentOffset(
+                                desiredOffset,
+                                contentSize: scrollView.contentSize,
+                                boundsSize: scrollView.bounds.size,
+                                adjustedContentInset: scrollView.adjustedContentInset
+                            )
+                        }
+                    } else {
+                        pdfView.go(to: pageBounds, on: targetPage)
+                    }
                 }
             }
         }
