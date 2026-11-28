@@ -52,13 +52,13 @@ enum FloatingToolbarLayoutEngine {
 
         switch dock {
         case .top:
-            return CGPoint(x: clampedX, y: minY)
+            return CGPoint(x: w * 0.5, y: minY)
         case .bottom:
-            return CGPoint(x: clampedX, y: maxY)
+            return CGPoint(x: w * 0.5, y: maxY)
         case .left:
-            return CGPoint(x: minX, y: clampedY)
+            return CGPoint(x: minX, y: h * 0.5)
         case .right:
-            return CGPoint(x: maxX, y: clampedY)
+            return CGPoint(x: maxX, y: h * 0.5)
         case .floating:
             return CGPoint(x: clampedX, y: clampedY)
         }
@@ -66,7 +66,7 @@ enum FloatingToolbarLayoutEngine {
 }
 
 private struct FloatingToolbarSizePreferenceKey: PreferenceKey {
-    static var defaultValue: CGSize = CGSize(width: 480, height: 52)
+    static var defaultValue: CGSize = CGSize(width: 396, height: 78)
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         let next = nextValue()
         if next.width > 0 && next.height > 0 {
@@ -81,7 +81,7 @@ struct FloatingToolbarContainer: View {
 
     let onSnapFeedback: (Bool) -> Void
 
-    @State private var toolbarSize: CGSize = CGSize(width: 520, height: 52)
+    @State private var toolbarSize: CGSize = CGSize(width: 396, height: 78)
     @State private var dragStartCenter: CGPoint?
     @State private var dragTranslation: CGSize = .zero
     @State private var isDragging: Bool = false
@@ -168,34 +168,34 @@ struct FloatingToolbarContainer: View {
 
     @ViewBuilder
     private func dockSnapGuide(for dock: ToolbarDockPosition, in size: CGSize) -> some View {
-        let guideColor = Color.accentColor.opacity(0.22)
+        let guideColor = Color.accentColor.opacity(0.20)
         let borderColor = Color.accentColor.opacity(0.55)
 
         switch dock {
         case .top:
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(guideColor)
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: min(560, max(200, size.width - 64)), height: 48)
-                .position(x: size.width * 0.5, y: 38)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
+                .frame(width: min(396, max(240, size.width - 64)), height: 76)
+                .position(x: size.width * 0.5, y: 52)
         case .bottom:
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(guideColor)
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: min(560, max(200, size.width - 64)), height: 48)
-                .position(x: size.width * 0.5, y: size.height - 38)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
+                .frame(width: min(396, max(240, size.width - 64)), height: 76)
+                .position(x: size.width * 0.5, y: size.height - 52)
         case .left:
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(guideColor)
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: 48, height: min(520, max(200, size.height - 64)))
-                .position(x: 38, y: size.height * 0.5)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
+                .frame(width: 78, height: min(396, max(240, size.height - 64)))
+                .position(x: 52, y: size.height * 0.5)
         case .right:
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(guideColor)
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(borderColor, lineWidth: 1.5))
-                .frame(width: 48, height: min(520, max(200, size.height - 64)))
-                .position(x: size.width - 38, y: size.height * 0.5)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(borderColor, lineWidth: 1.5))
+                .frame(width: 78, height: min(396, max(240, size.height - 64)))
+                .position(x: size.width - 52, y: size.height * 0.5)
         case .floating:
             EmptyView()
         }

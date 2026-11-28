@@ -40,6 +40,15 @@ struct CustomPencilToolbar: View {
         }
     }
 
+    private var showsContextRow: Bool {
+        switch session.toolMode {
+        case .draw, .tape:
+            return true
+        case .text, .formAndSelect:
+            return false
+        }
+    }
+
     var body: some View {
         if isCollapsed {
             collapsedPill
@@ -47,6 +56,8 @@ struct CustomPencilToolbar: View {
             expandedBar
         }
     }
+
+    // MARK: - Collapsed Mini Pill
 
     private var collapsedPill: some View {
         HStack(spacing: 8) {
@@ -75,64 +86,109 @@ struct CustomPencilToolbar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(isDragging ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.14), lineWidth: isDragging ? 1.5 : 1))
-        .shadow(color: .black.opacity(isDragging ? 0.18 : 0.10), radius: isDragging ? 12 : 6, x: 0, y: 3)
+        .background(Color(.systemBackground).opacity(0.68), in: Capsule())
+        .overlay(
+            Capsule().stroke(
+                isDragging ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.14),
+                lineWidth: isDragging ? 1.5 : 0.8
+            )
+        )
+        .shadow(color: .black.opacity(isDragging ? 0.18 : 0.12), radius: isDragging ? 12 : 6, x: 0, y: 3)
         .scaleEffect(isDragging ? 1.03 : 1.0)
     }
+
+    // MARK: - Compact 2-Tier Floating Pill
 
     private var expandedBar: some View {
         Group {
             if isVertical {
-                ViewThatFits(in: .vertical) {
-                    toolbarStack
+                if maxAvailableSize.height >= 440 {
+                    verticalPillBody
+                        .fixedSize()
+                } else {
                     ScrollView(.vertical, showsIndicators: false) {
-                        toolbarStack
+                        verticalPillBody
                     }
+                    .frame(maxHeight: maxAvailableSize.height)
                 }
-                .frame(maxHeight: maxAvailableSize.height)
             } else {
-                ViewThatFits(in: .horizontal) {
-                    toolbarStack
+                if maxAvailableSize.width >= 420 {
+                    horizontalPillBody
+                        .fixedSize()
+                } else {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        toolbarStack
+                        horizontalPillBody
                     }
+                    .frame(maxWidth: maxAvailableSize.width)
                 }
-                .frame(maxWidth: maxAvailableSize.width)
             }
         }
-        .padding(.horizontal, isVertical ? 7 : 12)
-        .padding(.vertical, isVertical ? 12 : 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal, isVertical ? 8 : 10)
+        .padding(.vertical, isVertical ? 10 : 7)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color(.systemBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(isDragging ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12), lineWidth: isDragging ? 1.6 : 1)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(
+                    isDragging ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12),
+                    lineWidth: isDragging ? 1.6 : 0.8
+                )
         )
-        .shadow(color: .black.opacity(isDragging ? 0.20 : 0.12), radius: isDragging ? 14 : 8, x: 0, y: 4)
+        .shadow(color: .black.opacity(isDragging ? 0.22 : 0.14), radius: isDragging ? 14 : 9, x: 0, y: 4)
         .scaleEffect(isDragging ? 1.02 : 1.0)
     }
 
-    @ViewBuilder
-    private var toolbarStack: some View {
-        adaptiveStack(spacing: 8) {
-            dragGripHandle
-            barDivider
-            undoRedoGroup
-            barDivider
-            drawingToolsGroup
-            barDivider
-            overlayToolsGroup
-            barDivider
-            quickFavoritesGroup
-            barDivider
-            utilitiesGroup
+    private var horizontalPillBody: some View {
+        VStack(alignment: .center, spacing: 6) {
+            HStack(spacing: 3) {
+                dragGripHandle
+                drawingToolsRow
+                overlayToolsRow
+                hairlineDivider(vertical: true)
+                undoRedoRow
+                moreUtilitiesMenu
+            }
+
+            if showsContextRow {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.09))
+                    .frame(height: 0.75)
+                    .padding(.horizontal, 4)
+
+                horizontalContextRow
+            }
         }
     }
 
+    private var verticalPillBody: some View {
+        HStack(alignment: .center, spacing: 6) {
+            VStack(spacing: 3) {
+                dragGripHandle
+                drawingToolsRow
+                overlayToolsRow
+                hairlineDivider(vertical: false)
+                undoRedoRow
+                moreUtilitiesMenu
+            }
+
+            if showsContextRow {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.09))
+                    .frame(width: 0.75)
+                    .padding(.vertical, 4)
+
+                verticalContextColumn
+            }
+        }
+    }
+
+    // MARK: - Drag Grip Handle
+
     private var dragGripHandle: some View {
         Image(systemName: isVertical ? "circle.grid.3x2.fill" : "circle.grid.2x3.fill")
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
-            .frame(width: isVertical ? 34 : 22, height: isVertical ? 22 : 34)
+            .frame(width: isVertical ? 30 : 16, height: isVertical ? 16 : 30)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 3, coordinateSpace: .named("floatingWorkspace"))
@@ -165,341 +221,505 @@ struct CustomPencilToolbar: View {
             .accessibilityLabel("Drag or dock toolbar")
     }
 
-    @ViewBuilder
-    private var barDivider: some View {
-        if isVertical {
-            Rectangle()
-                .fill(Color.primary.opacity(0.12))
-                .frame(width: 22, height: 1)
-        } else {
-            Rectangle()
-                .fill(Color.primary.opacity(0.12))
-                .frame(width: 1, height: 22)
-        }
+    private func hairlineDivider(vertical: Bool) -> some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.12))
+            .frame(width: vertical ? 1 : 20, height: vertical ? 20 : 1)
+            .padding(.horizontal, vertical ? 2 : 0)
+            .padding(.vertical, vertical ? 0 : 2)
     }
 
-    @ViewBuilder
-    private func adaptiveStack<Content: View>(
-        spacing: CGFloat,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        if isVertical {
-            VStack(spacing: spacing, content: content)
-        } else {
-            HStack(spacing: spacing, content: content)
-        }
-    }
+    // MARK: - Row 1: Primary Tools, Undo/Redo, More Menu
 
     @ViewBuilder
-    private var undoRedoGroup: some View {
-        adaptiveStack(spacing: 4) {
-            toolbarIconButton(systemName: "arrow.uturn.backward", label: "Undo", isSelected: false) {
-                session.undo()
-            }
-            toolbarIconButton(systemName: "arrow.uturn.forward", label: "Redo", isSelected: false) {
-                session.redo()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var drawingToolsGroup: some View {
+    private var drawingToolsRow: some View {
         let isDraw = (session.toolMode == .draw)
-        adaptiveStack(spacing: 4) {
-            // Pen
-            Button {
-                if isDraw && session.activeCanvasTool == .pen {
-                    showPenPopover = true
-                } else {
-                    session.selectCanvasTool(.pen)
-                }
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: session.penStyle.iconName)
-                        .font(.system(size: 16, weight: .semibold))
-                    Capsule()
-                        .fill(Color(hex: session.penColorHex))
-                        .frame(width: 14, height: 4)
-                        .overlay(Capsule().stroke(Color.primary.opacity(0.25), lineWidth: 0.5))
-                }
-                .frame(width: 36, height: 34)
-                .background(isDraw && session.activeCanvasTool == .pen ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                .foregroundStyle(isDraw && session.activeCanvasTool == .pen ? Color.accentColor : .primary)
-            }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showPenPopover, arrowEdge: popoverArrowEdge) {
-                penPopover
-            }
 
-            // Highlighter (Notability-style)
-            Button {
-                if isDraw && session.activeCanvasTool == .highlighter {
-                    showHighlighterPopover = true
-                } else {
-                    session.selectCanvasTool(.highlighter)
-                }
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    VStack(spacing: 2) {
-                        Image(systemName: "highlighter")
-                            .font(.system(size: 16, weight: .semibold))
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(Color(hex: session.highlighterColorHex).opacity(0.92))
-                            .frame(width: 15, height: 4)
-                            .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.primary.opacity(0.18), lineWidth: 0.5))
-                    }
-                    .frame(width: 36, height: 34)
+        // Pen
+        Button {
+            if isDraw && session.activeCanvasTool == .pen {
+                showPenPopover = true
+            } else {
+                session.selectCanvasTool(.pen)
+            }
+        } label: {
+            VStack(spacing: 1.5) {
+                Image(systemName: session.penStyle.iconName)
+                    .font(.system(size: 14.5, weight: .semibold))
+                Capsule()
+                    .fill(Color(hex: session.penColorHex))
+                    .frame(width: 12, height: 3)
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.25), lineWidth: 0.5))
+            }
+            .frame(width: 31, height: 30)
+            .background(isDraw && session.activeCanvasTool == .pen ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .foregroundStyle(isDraw && session.activeCanvasTool == .pen ? Color.accentColor : .primary)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showPenPopover, arrowEdge: popoverArrowEdge) {
+            penPopover
+        }
 
-                    if session.highlighterStraightLineMode {
-                        Image(systemName: "line.diagonal")
-                            .font(.system(size: 8, weight: .bold))
-                            .padding(2)
-                            .background(Color.accentColor, in: Circle())
-                            .foregroundStyle(.white)
-                            .offset(x: 1, y: -1)
-                    }
+        // Highlighter
+        Button {
+            if isDraw && session.activeCanvasTool == .highlighter {
+                showHighlighterPopover = true
+            } else {
+                session.selectCanvasTool(.highlighter)
+            }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 1.5) {
+                    Image(systemName: "highlighter")
+                        .font(.system(size: 14.5, weight: .semibold))
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color(hex: session.highlighterColorHex).opacity(0.95))
+                        .frame(width: 13, height: 3)
+                        .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.primary.opacity(0.2), lineWidth: 0.5))
                 }
-                .background(isDraw && session.activeCanvasTool == .highlighter ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                .foregroundStyle(isDraw && session.activeCanvasTool == .highlighter ? Color.accentColor : .primary)
-            }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showHighlighterPopover, arrowEdge: popoverArrowEdge) {
-                highlighterPopover
-            }
+                .frame(width: 31, height: 30)
 
-            // Eraser (with auto-return badge)
-            Button {
-                if isDraw && session.activeCanvasTool == .eraser {
-                    showEraserPopover = true
-                } else {
-                    session.selectCanvasTool(.eraser)
+                if session.highlighterStraightLineMode {
+                    Image(systemName: "line.diagonal")
+                        .font(.system(size: 7, weight: .bold))
+                        .padding(1.5)
+                        .background(Color.accentColor, in: Circle())
+                        .foregroundStyle(.white)
+                        .offset(x: 1, y: -1)
                 }
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: session.eraserStyle == .vector ? "eraser.fill" : "eraser.line.dashed")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 36, height: 34)
-                    if settings.autoDeselectEraser {
-                        Image(systemName: "arrow.uturn.left")
-                            .font(.system(size: 8, weight: .bold))
-                            .padding(2)
-                            .background(Color.accentColor, in: Circle())
-                            .foregroundStyle(.white)
-                            .offset(x: 1, y: -1)
-                    }
-                }
-                .background(isDraw && session.activeCanvasTool == .eraser ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                .foregroundStyle(isDraw && session.activeCanvasTool == .eraser ? Color.accentColor : .primary)
             }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showEraserPopover, arrowEdge: popoverArrowEdge) {
-                eraserPopover
-            }
+            .background(isDraw && session.activeCanvasTool == .highlighter ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .foregroundStyle(isDraw && session.activeCanvasTool == .highlighter ? Color.accentColor : .primary)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showHighlighterPopover, arrowEdge: popoverArrowEdge) {
+            highlighterPopover
+        }
 
-            // Lasso (Freeform & Box)
-            Button {
-                if isDraw && session.activeCanvasTool == .lasso {
-                    showLassoPopover = true
-                } else {
-                    session.selectCanvasTool(.lasso)
+        // Eraser
+        Button {
+            if isDraw && session.activeCanvasTool == .eraser {
+                showEraserPopover = true
+            } else {
+                session.selectCanvasTool(.eraser)
+            }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: session.eraserStyle == .vector ? "eraser.fill" : "eraser.line.dashed")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .frame(width: 31, height: 30)
+                if settings.autoDeselectEraser {
+                    Image(systemName: "arrow.uturn.left")
+                        .font(.system(size: 7, weight: .bold))
+                        .padding(1.5)
+                        .background(Color.accentColor, in: Circle())
+                        .foregroundStyle(.white)
+                        .offset(x: 1, y: -1)
                 }
-            } label: {
-                Image(systemName: session.lassoMode.iconName)
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 36, height: 34)
-                    .background(isDraw && session.activeCanvasTool == .lasso ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                    .foregroundStyle(isDraw && session.activeCanvasTool == .lasso ? Color.accentColor : .primary)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Lasso (\(session.lassoMode.displayName))")
-            .popover(isPresented: $showLassoPopover, arrowEdge: popoverArrowEdge) {
-                lassoPopover
-            }
+            .background(isDraw && session.activeCanvasTool == .eraser ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .foregroundStyle(isDraw && session.activeCanvasTool == .eraser ? Color.accentColor : .primary)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showEraserPopover, arrowEdge: popoverArrowEdge) {
+            eraserPopover
+        }
 
-            // Laser Pointer (Dot & Trail)
-            Button {
-                if isDraw && session.activeCanvasTool == .laser {
-                    showLaserPopover = true
-                } else {
-                    session.selectCanvasTool(.laser)
-                }
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "laser.burst")
-                        .font(.system(size: 16, weight: .semibold))
-                    Circle()
-                        .fill(Color(hex: session.laserColorHex))
-                        .frame(width: 6, height: 6)
-                }
-                .frame(width: 36, height: 34)
-                .background(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex).opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                .foregroundStyle(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex) : .primary)
+        // Lasso (Freeform & Box)
+        Button {
+            if isDraw && session.activeCanvasTool == .lasso {
+                showLassoPopover = true
+            } else {
+                session.selectCanvasTool(.lasso)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Laser Pointer")
-            .popover(isPresented: $showLaserPopover, arrowEdge: popoverArrowEdge) {
-                laserPopover
+        } label: {
+            Image(systemName: session.lassoMode.iconName)
+                .font(.system(size: 14.5, weight: .semibold))
+                .frame(width: 31, height: 30)
+                .background(isDraw && session.activeCanvasTool == .lasso ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(isDraw && session.activeCanvasTool == .lasso ? Color.accentColor : .primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Lasso (\(session.lassoMode.displayName))")
+        .popover(isPresented: $showLassoPopover, arrowEdge: popoverArrowEdge) {
+            lassoPopover
+        }
+
+        // Laser Pointer
+        Button {
+            if isDraw && session.activeCanvasTool == .laser {
+                showLaserPopover = true
+            } else {
+                session.selectCanvasTool(.laser)
             }
+        } label: {
+            VStack(spacing: 1.5) {
+                Image(systemName: "laser.burst")
+                    .font(.system(size: 14.5, weight: .semibold))
+                Circle()
+                    .fill(Color(hex: session.laserColorHex))
+                    .frame(width: 5, height: 5)
+            }
+            .frame(width: 31, height: 30)
+            .background(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex).opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .foregroundStyle(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex) : .primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Laser Pointer")
+        .popover(isPresented: $showLaserPopover, arrowEdge: popoverArrowEdge) {
+            laserPopover
         }
     }
 
     @ViewBuilder
-    private var overlayToolsGroup: some View {
-        adaptiveStack(spacing: 4) {
-            toolbarIconButton(
-                systemName: "textbox",
-                label: "Text",
-                isSelected: session.toolMode == .text
-            ) {
-                session.selectMode(.text)
-            }
+    private var overlayToolsRow: some View {
+        compactIconButton(
+            systemName: "textbox",
+            label: "Text",
+            isSelected: session.toolMode == .text,
+            size: CGSize(width: 30, height: 30)
+        ) {
+            session.selectMode(.text)
+        }
 
-            Button {
-                if session.toolMode == .tape {
-                    showTapePopover = true
-                } else {
-                    session.selectMode(.tape)
-                }
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "rectangle.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(Color(hex: session.tapeColorHex))
-                        .frame(width: 14, height: 3)
-                }
-                .frame(width: 36, height: 34)
-                .background(session.toolMode == .tape ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                .foregroundStyle(session.toolMode == .tape ? Color.accentColor : .primary)
+        Button {
+            if session.toolMode == .tape {
+                showTapePopover = true
+            } else {
+                session.selectMode(.tape)
             }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showTapePopover, arrowEdge: popoverArrowEdge) {
-                tapePopover
+        } label: {
+            VStack(spacing: 1.5) {
+                Image(systemName: "rectangle.fill")
+                    .font(.system(size: 13.5, weight: .semibold))
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color(hex: session.tapeColorHex))
+                    .frame(width: 12, height: 2.5)
             }
+            .frame(width: 30, height: 30)
+            .background(session.toolMode == .tape ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .foregroundStyle(session.toolMode == .tape ? Color.accentColor : .primary)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showTapePopover, arrowEdge: popoverArrowEdge) {
+            tapePopover
+        }
 
-            toolbarIconButton(
-                systemName: "hand.point.up.left",
-                label: "Form / Hand",
-                isSelected: session.toolMode == .formAndSelect
-            ) {
-                session.selectMode(.formAndSelect)
-            }
+        compactIconButton(
+            systemName: "hand.point.up.left",
+            label: "Form / Hand",
+            isSelected: session.toolMode == .formAndSelect,
+            size: CGSize(width: 30, height: 30)
+        ) {
+            session.selectMode(.formAndSelect)
         }
     }
 
     @ViewBuilder
-    private var quickFavoritesGroup: some View {
-        if session.toolMode == .tape {
-            adaptiveStack(spacing: 7) {
+    private var undoRedoRow: some View {
+        compactIconButton(
+            systemName: "arrow.uturn.backward",
+            label: "Undo",
+            isSelected: false,
+            size: CGSize(width: 28, height: 28)
+        ) {
+            session.undo()
+        }
+        compactIconButton(
+            systemName: "arrow.uturn.forward",
+            label: "Redo",
+            isSelected: false,
+            size: CGSize(width: 28, height: 28)
+        ) {
+            session.redo()
+        }
+    }
+
+    private var moreUtilitiesMenu: some View {
+        Menu {
+            Button {
+                session.isRulerActive.toggle()
+            } label: {
+                Label(
+                    session.isRulerActive ? "Hide Ruler" : "Show Ruler",
+                    systemImage: session.isRulerActive ? "checkmark" : "ruler"
+                )
+            }
+
+            Button {
+                onSnapFeedback(session.snapLastStroke())
+            } label: {
+                Label("Snap Shape / Straighten", systemImage: "square.on.circle")
+            }
+
+            Button {
+                withAnimation(.spring(duration: 0.25)) {
+                    isCollapsed = true
+                }
+            } label: {
+                Label("Collapse Toolbar", systemImage: "arrow.down.right.and.arrow.up.left")
+            }
+
+            Divider()
+
+            Menu("Dock Position") {
+                ForEach(ToolbarDockPosition.allCases) { pos in
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            settings.toolbarDockPosition = pos
+                        }
+                    } label: {
+                        Label(
+                            pos == .floating ? "Free Floating" : "Dock \(pos.displayName)",
+                            systemImage: settings.toolbarDockPosition == pos ? "checkmark" : pos.iconName
+                        )
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 14.5, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .background(session.isRulerActive ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(session.isRulerActive ? Color.accentColor : .primary)
+        }
+        .accessibilityLabel("Toolbar Utilities")
+    }
+
+    // MARK: - Row 2: Compact Context Quick-Pick Row (Horizontal & Vertical)
+
+    @ViewBuilder
+    private var horizontalContextRow: some View {
+        HStack(spacing: 8) {
+            if session.toolMode == .tape {
+                HStack(spacing: 7) {
+                    ForEach(tapeColors, id: \.self) { hex in
+                        colorDot(hex: hex, isSelected: session.tapeColorHex == hex) {
+                            session.tapeColorHex = hex
+                        }
+                    }
+                }
+                hairlineDivider(vertical: true)
+                HStack(spacing: 4) {
+                    ForEach(TapePattern.allCases) { p in
+                        compactChip(p.displayName, isSelected: session.tapePattern == p) {
+                            session.tapePattern = p
+                        }
+                    }
+                }
+            } else if session.activeCanvasTool == .highlighter {
+                HStack(spacing: 7) {
+                    ForEach(highlighterColors.prefix(5), id: \.self) { hex in
+                        colorDot(hex: hex, isSelected: session.highlighterColorHex == hex) {
+                            session.highlighterColorHex = hex
+                        }
+                    }
+                }
+                hairlineDivider(vertical: true)
+                HStack(spacing: 5) {
+                    ForEach(highlighterWidths, id: \.self) { w in
+                        sizeDot(diameter: max(5, w * 0.38), isSelected: abs(session.highlighterWidth - w) < 2.5) {
+                            session.highlighterWidth = w
+                        }
+                    }
+                    compactIconButton(
+                        systemName: session.highlighterTipStyle.iconName,
+                        label: "Tip Style",
+                        isSelected: session.highlighterTipStyle == .flat,
+                        size: CGSize(width: 24, height: 24)
+                    ) {
+                        session.highlighterTipStyle = (session.highlighterTipStyle == .rounded) ? .flat : .rounded
+                    }
+                    compactIconButton(
+                        systemName: "line.diagonal",
+                        label: "Straight Line Highlighter",
+                        isSelected: session.highlighterStraightLineMode,
+                        size: CGSize(width: 24, height: 24)
+                    ) {
+                        session.highlighterStraightLineMode.toggle()
+                    }
+                }
+            } else if session.activeCanvasTool == .laser {
+                HStack(spacing: 7) {
+                    ForEach(laserColors, id: \.self) { hex in
+                        colorDot(hex: hex, isSelected: session.laserColorHex == hex) {
+                            session.laserColorHex = hex
+                        }
+                    }
+                }
+                hairlineDivider(vertical: true)
+                HStack(spacing: 4) {
+                    ForEach(LaserPointerStyle.allCases) { style in
+                        compactPillButton(
+                            title: style.displayName,
+                            systemImage: style.iconName,
+                            isSelected: session.laserStyle == style,
+                            accentColor: Color(hex: session.laserColorHex)
+                        ) {
+                            session.laserStyle = style
+                        }
+                    }
+                }
+            } else if session.activeCanvasTool == .lasso {
+                HStack(spacing: 4) {
+                    ForEach(LassoMode.allCases) { mode in
+                        compactPillButton(
+                            title: mode.displayName,
+                            systemImage: mode.iconName,
+                            isSelected: session.lassoMode == mode
+                        ) {
+                            session.lassoMode = mode
+                        }
+                    }
+                }
+                if session.lassoMode == .box {
+                    hairlineDivider(vertical: true)
+                    HStack(spacing: 4) {
+                        compactChip("Ink", isSelected: session.lassoIncludeInk) {
+                            session.lassoIncludeInk.toggle()
+                        }
+                        compactChip("HL", isSelected: session.lassoIncludeHighlights) {
+                            session.lassoIncludeHighlights.toggle()
+                        }
+                    }
+                }
+            } else if session.activeCanvasTool == .eraser {
+                HStack(spacing: 4) {
+                    compactChip("Whole", isSelected: session.eraserStyle == .vector) {
+                        session.eraserStyle = .vector
+                    }
+                    compactChip("Pixel", isSelected: session.eraserStyle == .bitmap) {
+                        session.eraserStyle = .bitmap
+                    }
+                }
+                hairlineDivider(vertical: true)
+                HStack(spacing: 4) {
+                    ForEach(EraserTarget.allCases) { target in
+                        compactChip(target == .highlighterOnly ? "HL" : target.displayName, isSelected: session.eraserTarget == target) {
+                            session.eraserTarget = target
+                        }
+                    }
+                }
+            } else {
+                // Pen (default draw)
+                HStack(spacing: 7) {
+                    ForEach(penColors.prefix(5), id: \.self) { hex in
+                        colorDot(hex: hex, isSelected: session.penColorHex == hex) {
+                            session.penColorHex = hex
+                        }
+                    }
+                }
+                hairlineDivider(vertical: true)
+                HStack(spacing: 5) {
+                    ForEach(penWidths, id: \.self) { w in
+                        sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.penWidth - w) < 0.8) {
+                            session.penWidth = w
+                        }
+                    }
+                    compactIconButton(
+                        systemName: "scribble.variable",
+                        label: "Pen Options",
+                        isSelected: showPenPopover,
+                        size: CGSize(width: 24, height: 24)
+                    ) {
+                        showPenPopover = true
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.bottom, 1)
+    }
+
+    @ViewBuilder
+    private var verticalContextColumn: some View {
+        VStack(spacing: 7) {
+            if session.toolMode == .tape {
                 ForEach(tapeColors, id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.tapeColorHex == hex) {
                         session.tapeColorHex = hex
                     }
                 }
-            }
-        } else if session.activeCanvasTool == .highlighter {
-            adaptiveStack(spacing: 7) {
+            } else if session.activeCanvasTool == .highlighter {
                 ForEach(highlighterColors.prefix(5), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.highlighterColorHex == hex) {
                         session.highlighterColorHex = hex
                     }
                 }
-                barDivider
+                hairlineDivider(vertical: false)
                 ForEach(highlighterWidths, id: \.self) { w in
-                    sizeDot(diameter: max(6, w * 0.42), isSelected: abs(session.highlighterWidth - w) < 2.5) {
+                    sizeDot(diameter: max(5, w * 0.38), isSelected: abs(session.highlighterWidth - w) < 2.5) {
                         session.highlighterWidth = w
                     }
                 }
-                toolbarIconButton(
+                compactIconButton(
                     systemName: "line.diagonal",
                     label: "Straight Line Highlighter",
-                    isSelected: session.highlighterStraightLineMode
+                    isSelected: session.highlighterStraightLineMode,
+                    size: CGSize(width: 24, height: 24)
                 ) {
                     session.highlighterStraightLineMode.toggle()
                 }
-            }
-        } else if session.activeCanvasTool == .laser {
-            adaptiveStack(spacing: 7) {
+            } else if session.activeCanvasTool == .laser {
                 ForEach(laserColors, id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.laserColorHex == hex) {
                         session.laserColorHex = hex
                     }
                 }
-                barDivider
+                hairlineDivider(vertical: false)
                 ForEach(LaserPointerStyle.allCases) { style in
-                    toolbarIconButton(
+                    compactIconButton(
                         systemName: style.iconName,
                         label: style.displayName,
-                        isSelected: session.laserStyle == style
+                        isSelected: session.laserStyle == style,
+                        size: CGSize(width: 26, height: 26)
                     ) {
                         session.laserStyle = style
                     }
                 }
-            }
-        } else if session.activeCanvasTool == .lasso {
-            adaptiveStack(spacing: 4) {
+            } else if session.activeCanvasTool == .lasso {
                 ForEach(LassoMode.allCases) { mode in
-                    toolbarIconButton(
+                    compactIconButton(
                         systemName: mode.iconName,
                         label: mode.displayName,
-                        isSelected: session.lassoMode == mode
+                        isSelected: session.lassoMode == mode,
+                        size: CGSize(width: 26, height: 26)
                     ) {
                         session.lassoMode = mode
                     }
                 }
-            }
-        } else {
-            adaptiveStack(spacing: 7) {
+            } else if session.activeCanvasTool == .eraser {
+                compactIconButton(
+                    systemName: "eraser.fill",
+                    label: "Whole Stroke",
+                    isSelected: session.eraserStyle == .vector,
+                    size: CGSize(width: 26, height: 26)
+                ) {
+                    session.eraserStyle = .vector
+                }
+                compactIconButton(
+                    systemName: "eraser.line.dashed",
+                    label: "Pixel",
+                    isSelected: session.eraserStyle == .bitmap,
+                    size: CGSize(width: 26, height: 26)
+                ) {
+                    session.eraserStyle = .bitmap
+                }
+            } else {
                 ForEach(penColors.prefix(5), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.penColorHex == hex) {
                         session.penColorHex = hex
-                        if session.toolMode != .draw || session.activeCanvasTool != .pen {
-                            session.selectCanvasTool(.pen)
-                        }
                     }
                 }
-                barDivider
+                hairlineDivider(vertical: false)
                 ForEach(penWidths, id: \.self) { w in
-                    sizeDot(diameter: max(5, w * 1.7), isSelected: abs(session.penWidth - w) < 0.8) {
+                    sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.penWidth - w) < 0.8) {
                         session.penWidth = w
-                        if session.toolMode != .draw || session.activeCanvasTool != .pen {
-                            session.selectCanvasTool(.pen)
-                        }
                     }
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private var utilitiesGroup: some View {
-        adaptiveStack(spacing: 4) {
-            toolbarIconButton(
-                systemName: "ruler",
-                label: "Ruler",
-                isSelected: session.isRulerActive
-            ) {
-                session.isRulerActive.toggle()
-            }
-
-            toolbarIconButton(
-                systemName: "square.on.circle",
-                label: "Snap Shape",
-                isSelected: false
-            ) {
-                onSnapFeedback(session.snapLastStroke())
-            }
-
-            toolbarIconButton(
-                systemName: "chevron.up.chevron.down",
-                label: "Collapse",
-                isSelected: false
-            ) {
-                withAnimation(.spring(duration: 0.25)) {
-                    isCollapsed = true
-                }
-            }
-        }
+        .padding(.vertical, 2)
     }
 
     // MARK: - Popovers
@@ -805,34 +1025,69 @@ struct CustomPencilToolbar: View {
         }
     }
 
-    private func toolbarIconButton(
+    private func compactIconButton(
         systemName: String,
         label: String,
         isSelected: Bool,
+        size: CGSize = CGSize(width: 30, height: 30),
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 34, height: 34)
-                .background(isSelected ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                .font(.system(size: 14.5, weight: .semibold))
+                .frame(width: size.width, height: size.height)
+                .background(isSelected ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
                 .foregroundStyle(isSelected ? Color.accentColor : .primary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
+    private func compactPillButton(
+        title: String,
+        systemImage: String,
+        isSelected: Bool,
+        accentColor: Color = .accentColor,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(isSelected ? accentColor.opacity(0.18) : Color.primary.opacity(0.06), in: Capsule())
+            .foregroundStyle(isSelected ? accentColor : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func compactChip(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06), in: Capsule())
+                .foregroundStyle(isSelected ? Color.accentColor : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+
     private func colorDot(hex: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Circle()
                 .fill(Color(hex: hex))
-                .frame(width: 22, height: 22)
-                .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 0.8))
+                .frame(width: 19, height: 19)
+                .overlay(Circle().stroke(Color.primary.opacity(0.22), lineWidth: 0.7))
                 .overlay {
                     if isSelected {
                         Circle()
-                            .stroke(Color.accentColor, lineWidth: 2.2)
-                            .padding(-3)
+                            .stroke(Color.accentColor, lineWidth: 2.0)
+                            .padding(-2.5)
                     }
                 }
         }
@@ -842,9 +1097,9 @@ struct CustomPencilToolbar: View {
     private func sizeDot(diameter: CGFloat, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             ZStack {
-                RoundedRectangle(cornerRadius: 6)
+                Circle()
                     .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.clear)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 22, height: 22)
                 Circle()
                     .fill(isSelected ? Color.accentColor : Color.primary)
                     .frame(width: diameter, height: diameter)

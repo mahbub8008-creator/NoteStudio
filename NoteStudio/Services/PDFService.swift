@@ -432,6 +432,86 @@ enum PDFService {
         return chunks.joined(separator: "\n")
     }
 
+    // MARK: - PDF Outline Extraction
+
+    @MainActor
+    static func extractOutline(for note: NoteDocument, store: NoteFileStore = .shared) -> [PDFOutlineNode] {
+        guard note.kind == .pdf,
+              let doc = PDFDocument(url: store.sourcePDFURL(for: note.id)) else {
+            return []
+        }
+        return extractOutline(from: doc)
+    }
+
+    static func extractOutline(from doc: PDFDocument) -> [PDFOutlineNode] {
+        guard let root = doc.outlineRoot else { return [] }
+        var visited = Set<ObjectIdentifier>()
+        var nodeCount = 0
+        return collectOutlineChildren(
+            of: root,
+            in: doc,
+            level: 0,
+            prefix: "outline",
+            visited: &visited,
+            nodeCount: &nodeCount
+        )
+    }
+
+    private static func collectOutlineChildren(
+        of parent: PDFOutline,
+        in doc: PDFDocument,
+        level: Int,
+        prefix: String,
+        visited: inout Set<ObjectIdentifier>,
+        nodeCount: inout Int
+    ) -> [PDFOutlineNode] {
+        guard level < 12, nodeCount < 2000 else { return [] }
+        var result: [PDFOutlineNode] = []
+
+        for idx in 0..<parent.numberOfChildren {
+            guard nodeCount < 2000, let child = parent.child(at: idx) else { continue }
+            let objID = ObjectIdentifier(child)
+            guard !visited.contains(objID) else { continue }
+            visited.insert(objID)
+            nodeCount += 1
+
+            let nodeID = "\(prefix)-\(idx)"
+            let children = collectOutlineChildren(
+                of: child,
+                in: doc,
+                level: level + 1,
+                prefix: nodeID,
+                visited: &visited,
+                nodeCount: &nodeCount
+            )
+
+            let rawLabel = child.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if rawLabel.isEmpty && children.isEmpty {
+                continue
+            }
+
+            let targetPage = child.destination?.page ?? (child.action as? PDFActionGoTo)?.destination.page
+            let pageIndex: Int?
+            if let targetPage {
+                let resolved = doc.index(for: targetPage)
+                pageIndex = (resolved == NSNotFound) ? nil : resolved
+            } else {
+                pageIndex = nil
+            }
+
+            result.append(
+                PDFOutlineNode(
+                    id: nodeID,
+                    title: rawLabel.isEmpty ? "Untitled Section" : rawLabel,
+                    pageIndex: pageIndex,
+                    level: level,
+                    children: children
+                )
+            )
+        }
+        return result
+    }
+
     // MARK: - Private Drawing Helpers
 
     private static func drawHighlights(_ highlights: [HighlightStroke], in context: CGContext, isDarkPaper: Bool) {

@@ -27,7 +27,6 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     var pencilOnlyDrawing: Bool = true {
         didSet {
             canvasView.drawingPolicy = pencilOnlyDrawing ? .pencilOnly : .anyInput
-            laserView.pencilOnly = pencilOnlyDrawing
             boxLassoView.pencilOnly = pencilOnlyDrawing
         }
     }

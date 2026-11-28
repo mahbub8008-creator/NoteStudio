@@ -135,6 +135,7 @@ final class PaneBridge {
     var documentReloadToken: Int = 0
     var overlaysByPage: [UUID: PageOverlaysPayload] = [:]
     var zoomScale: CGFloat = 1.0
+    var bookmarks: [PageBookmark] = []
 
     var insertTextBoxAction: (() -> Void)?
     var insertStickyNoteAction: (() -> Void)?
@@ -144,6 +145,7 @@ final class PaneBridge {
     var addPageAction: (() -> Void)?
     var exportPDFAction: ((Bool) -> Void)?
     var exportPackageAction: (() -> Void)?
+    var refreshBookmarksAction: (() -> Void)?
 }
 
 struct MultiDocumentWorkspaceView: View {
@@ -161,6 +163,9 @@ struct MultiDocumentWorkspaceView: View {
 
     @State private var showTemplatePopover = false
     @State private var showPageManager = false
+    @State private var pageManagerInitialTab: PageNavigatorTab = .pages
+    @State private var showAddBookmarkAlert = false
+    @State private var newBookmarkTitle = ""
     @State private var showStickerPicker = false
     @State private var showSignaturePad = false
     @State private var showScannerSheet = false
@@ -247,12 +252,27 @@ struct MultiDocumentWorkspaceView: View {
                     currentPageIndex: Binding(
                         get: { bridge.currentPageIndex },
                         set: { bridge.currentPageIndex = $0 }
-                    )
-                ) {
-                    bridge.documentReloadToken += 1
-                    bridge.pageCount = note.pages.count
-                }
+                    ),
+                    initialTab: pageManagerInitialTab,
+                    onPagesMutated: {
+                        bridge.documentReloadToken += 1
+                        bridge.pageCount = note.pages.count
+                        bridge.refreshBookmarksAction?()
+                    },
+                    onBookmarksChanged: {
+                        bridge.refreshBookmarksAction?()
+                    }
+                )
             }
+        }
+        .alert("Add Bookmark", isPresented: $showAddBookmarkAlert) {
+            TextField("Bookmark Title", text: $newBookmarkTitle)
+            Button("Save") {
+                saveNamedBookmarkForCurrentPage()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Save a bookmark for Page \(focusedBridge.currentPageIndex + 1).")
         }
         .sheet(isPresented: $showStickerPicker) {
             StickerPickerSheet { symbol, tintHex in
@@ -485,7 +505,58 @@ struct MultiDocumentWorkspaceView: View {
             }
 
             if let note = focusedNote, note.kind != .whiteboard {
+                let activePageID: UUID? = note.pages.indices.contains(focusedBridge.currentPageIndex)
+                    ? note.pages[focusedBridge.currentPageIndex].id
+                    : nil
+                let activeBookmark = activePageID.flatMap { pid in
+                    focusedBridge.bookmarks.first { $0.pageID == pid }
+                }
+
                 Button {
+                    toggleBookmarkForCurrentPage()
+                } label: {
+                    Image(systemName: activeBookmark != nil ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(activeBookmark.map { Color(hex: $0.colorHex) } ?? .primary)
+                }
+                .accessibilityLabel(activeBookmark != nil ? "Remove Bookmark" : "Bookmark Page")
+                .contextMenu {
+                    Button {
+                        newBookmarkTitle = activeBookmark?.title ?? "Page \(focusedBridge.currentPageIndex + 1)"
+                        showAddBookmarkAlert = true
+                    } label: {
+                        Label(
+                            activeBookmark != nil ? "Rename Bookmark..." : "Add Named Bookmark...",
+                            systemImage: "bookmark.badge.plus"
+                        )
+                    }
+                    Button {
+                        pageManagerInitialTab = .bookmarks
+                        showPageManager = true
+                    } label: {
+                        Label("Show All Bookmarks", systemImage: "bookmark")
+                    }
+                    if note.kind == .pdf {
+                        Button {
+                            pageManagerInitialTab = .outline
+                            showPageManager = true
+                        } label: {
+                            Label("Show PDF Outline", systemImage: "list.bullet.indent")
+                        }
+                    }
+                }
+
+                if note.kind == .pdf {
+                    Button {
+                        pageManagerInitialTab = .outline
+                        showPageManager = true
+                    } label: {
+                        Image(systemName: "list.bullet.indent")
+                    }
+                    .accessibilityLabel("PDF Outline")
+                }
+
+                Button {
+                    pageManagerInitialTab = .pages
                     showPageManager = true
                 } label: {
                     HStack(spacing: 4) {
@@ -494,6 +565,7 @@ struct MultiDocumentWorkspaceView: View {
                             .font(.caption.monospacedDigit())
                     }
                 }
+                .accessibilityLabel("Pages and Navigator")
             }
 
             if workspace.isSplitActive {
@@ -801,6 +873,38 @@ struct MultiDocumentWorkspaceView: View {
         workspace.openNote(note.id, inSecondaryPane: false)
     }
 
+    private func toggleBookmarkForCurrentPage() {
+        guard let note = focusedNote,
+              note.pages.indices.contains(focusedBridge.currentPageIndex) else { return }
+        let pageID = note.pages[focusedBridge.currentPageIndex].id
+        do {
+            let updated = try NoteFileStore.shared.toggleBookmark(
+                noteID: note.id,
+                pageID: pageID,
+                defaultTitle: "Page \(focusedBridge.currentPageIndex + 1)"
+            )
+            focusedBridge.bookmarks = updated
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    private func saveNamedBookmarkForCurrentPage() {
+        guard let note = focusedNote,
+              note.pages.indices.contains(focusedBridge.currentPageIndex) else { return }
+        let pageID = note.pages[focusedBridge.currentPageIndex].id
+        let cleanTitle = newBookmarkTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = cleanTitle.isEmpty ? "Page \(focusedBridge.currentPageIndex + 1)" : cleanTitle
+        var bookmark = focusedBridge.bookmarks.first { $0.pageID == pageID }
+            ?? PageBookmark(pageID: pageID, title: title)
+        bookmark.title = title
+        do {
+            focusedBridge.bookmarks = try NoteFileStore.shared.upsertBookmark(bookmark, noteID: note.id)
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
     private func handleMultiImport(_ result: Result<[URL], Error>) {
         switch result {
         case .failure(let error):
@@ -946,6 +1050,7 @@ struct DocumentPaneView: View {
     private func wireBridge() {
         bridge.currentPageIndex = currentPageIndex
         bridge.pageCount = note.pages.count
+        bridge.bookmarks = NoteFileStore.shared.loadBookmarks(for: note.id)
         bridge.insertTextBoxAction = { insertTextBoxCentered() }
         bridge.insertStickyNoteAction = { insertStickyNote() }
         bridge.insertImageAction = { data, isSig in insertImage(data: data, isSignature: isSig) }
@@ -954,6 +1059,9 @@ struct DocumentPaneView: View {
         bridge.addPageAction = { addPageAtEnd() }
         bridge.exportPDFAction = { reveal in exportFlattenedPDF(revealTape: reveal) }
         bridge.exportPackageAction = { exportNotePackage() }
+        bridge.refreshBookmarksAction = { [weak bridge] in
+            bridge?.bookmarks = NoteFileStore.shared.loadBookmarks(for: note.id)
+        }
     }
 
     private func loadPayloadForActivePage() -> PageOverlaysPayload {

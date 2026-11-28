@@ -122,6 +122,10 @@ final class NoteFileStore {
         noteDirectory(for: noteID).appendingPathComponent("thumbnail.png")
     }
 
+    func bookmarksURL(for noteID: UUID) -> URL {
+        noteDirectory(for: noteID).appendingPathComponent("bookmarks.json")
+    }
+
     func mediaURL(noteID: UUID, fileName: String) -> URL {
         mediaDirectory(for: noteID).appendingPathComponent(fileName)
     }
@@ -190,6 +194,67 @@ final class NoteFileStore {
         try data.write(to: url, options: .atomic)
     }
 
+    // MARK: - Bookmarks
+
+    func loadBookmarks(for noteID: UUID) -> [PageBookmark] {
+        let url = bookmarksURL(for: noteID)
+        guard let data = try? Data(contentsOf: url),
+              let bookmarks = try? decoder.decode([PageBookmark].self, from: data) else {
+            return []
+        }
+        return bookmarks
+    }
+
+    func saveBookmarks(_ bookmarks: [PageBookmark], for noteID: UUID) throws {
+        try ensureNoteDirectories(for: noteID)
+        let url = bookmarksURL(for: noteID)
+        if bookmarks.isEmpty {
+            if fm.fileExists(atPath: url.path) {
+                try? fm.removeItem(at: url)
+            }
+            return
+        }
+        let data = try encoder.encode(bookmarks)
+        try data.write(to: url, options: .atomic)
+    }
+
+    @discardableResult
+    func toggleBookmark(
+        noteID: UUID,
+        pageID: UUID,
+        defaultTitle: String,
+        colorHex: String = "#F59E0B"
+    ) throws -> [PageBookmark] {
+        var current = loadBookmarks(for: noteID)
+        if current.contains(where: { $0.pageID == pageID }) {
+            current.removeAll { $0.pageID == pageID }
+        } else {
+            current.append(PageBookmark(pageID: pageID, title: defaultTitle, colorHex: colorHex))
+        }
+        try saveBookmarks(current, for: noteID)
+        return current
+    }
+
+    @discardableResult
+    func upsertBookmark(_ bookmark: PageBookmark, noteID: UUID) throws -> [PageBookmark] {
+        var current = loadBookmarks(for: noteID)
+        if let idx = current.firstIndex(where: { $0.id == bookmark.id }) {
+            current[idx] = bookmark
+        } else {
+            current.append(bookmark)
+        }
+        try saveBookmarks(current, for: noteID)
+        return current
+    }
+
+    @discardableResult
+    func deleteBookmark(id: UUID, noteID: UUID) throws -> [PageBookmark] {
+        var current = loadBookmarks(for: noteID)
+        current.removeAll { $0.id == id }
+        try saveBookmarks(current, for: noteID)
+        return current
+    }
+
     // MARK: - Media & Thumbnails
 
     @discardableResult
@@ -226,6 +291,12 @@ final class NoteFileStore {
         try? fm.removeItem(at: drawingURL(noteID: noteID, pageID: pageID))
         try? fm.removeItem(at: highlightsURL(noteID: noteID, pageID: pageID))
         try? fm.removeItem(at: overlaysURL(noteID: noteID, pageID: pageID))
+        var bookmarks = loadBookmarks(for: noteID)
+        let beforeCount = bookmarks.count
+        bookmarks.removeAll { $0.pageID == pageID }
+        if bookmarks.count != beforeCount {
+            try? saveBookmarks(bookmarks, for: noteID)
+        }
     }
 
     func duplicatePageAssets(noteID: UUID, sourcePageID: UUID, targetPageID: UUID) throws {

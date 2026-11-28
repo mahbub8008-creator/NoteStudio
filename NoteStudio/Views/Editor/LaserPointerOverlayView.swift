@@ -1,3 +1,4 @@
+import CoreGraphics
 import QuartzCore
 import UIKit
 
@@ -7,25 +8,33 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
         didSet { setNeedsDisplay() }
     }
     var trailDuration: TimeInterval = 1.2
-    var pencilOnly: Bool = true
     var onBecameActive: (() -> Void)?
 
-    private struct LaserPointSample {
+    private struct LaserSample {
         let location: CGPoint
         let timestamp: CFTimeInterval
-        let strokeID: Int
     }
 
-    private var trailSamples: [LaserPointSample] = []
-    private var currentStrokeID: Int = 0
+    private struct LaserStroke {
+        let id: Int
+        var points: [LaserSample]
+        var isActive: Bool
+        var endedAt: CFTimeInterval?
+    }
+
+    private var strokes: [LaserStroke] = []
+    private var nextStrokeID: Int = 1
 
     private var activeDotPoint: CGPoint?
-    private var previousDotPoint: CGPoint?
     private var lastTouchEndTimestamp: CFTimeInterval?
     private var hoverPoint: CGPoint?
 
     private var displayLink: CADisplayLink?
     private var singleTouchGesture: LaserTouchGesture?
+
+    private let dotFadeDuration: CFTimeInterval = 0.35
+    private let trailDwellBeforeFade: CFTimeInterval = 0.18
+    private let dotCometWindow: CFTimeInterval = 0.18
 
     private final class DisplayLinkProxy: NSObject {
         weak var target: LaserPointerOverlayView?
@@ -43,6 +52,7 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
         super.init(frame: frame)
         backgroundColor = .clear
         isOpaque = false
+        clipsToBounds = false
         contentMode = .redraw
 
         let gesture = LaserTouchGesture(target: self, action: #selector(handleLaserGesture(_:)))
@@ -50,10 +60,6 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
         gesture.cancelsTouchesInView = true
         gesture.delaysTouchesBegan = false
         gesture.delaysTouchesEnded = false
-        gesture.shouldAcceptTouch = { [weak self] touch in
-            guard let self else { return false }
-            return !self.pencilOnly || touch.type == .pencil
-        }
         addGestureRecognizer(gesture)
         self.singleTouchGesture = gesture
     }
@@ -83,9 +89,8 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     func clearAll() {
-        trailSamples.removeAll()
+        strokes.removeAll()
         activeDotPoint = nil
-        previousDotPoint = nil
         lastTouchEndTimestamp = nil
         hoverPoint = nil
         stopDisplayLink()
@@ -99,33 +104,57 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
         switch recognizer.state {
         case .began:
             onBecameActive?()
-            currentStrokeID += 1
-            previousDotPoint = pt
             activeDotPoint = pt
             lastTouchEndTimestamp = nil
-            if laserStyle == .trail {
-                trailSamples.append(LaserPointSample(location: pt, timestamp: now, strokeID: currentStrokeID))
-            }
+
+            let strokeID = nextStrokeID
+            nextStrokeID += 1
+            let stroke = LaserStroke(
+                id: strokeID,
+                points: [LaserSample(location: pt, timestamp: now)],
+                isActive: true,
+                endedAt: nil
+            )
+            strokes.append(stroke)
             startDisplayLinkIfNeeded()
             setNeedsDisplay()
 
         case .changed:
-            previousDotPoint = activeDotPoint ?? pt
             activeDotPoint = pt
-            if laserStyle == .trail {
-                if let last = trailSamples.last, last.strokeID == currentStrokeID {
-                    if hypot(pt.x - last.location.x, pt.y - last.location.y) >= 1.5 {
-                        trailSamples.append(LaserPointSample(location: pt, timestamp: now, strokeID: currentStrokeID))
+            if var current = strokes.last, current.isActive {
+                let coalesced = recognizer.coalescedLocations(in: self)
+                let incoming = coalesced.isEmpty ? [pt] : coalesced
+                for samplePt in incoming {
+                    if let lastPt = current.points.last?.location {
+                        if hypot(samplePt.x - lastPt.x, samplePt.y - lastPt.y) >= 1.5 {
+                            current.points.append(LaserSample(location: samplePt, timestamp: now))
+                        }
+                    } else {
+                        current.points.append(LaserSample(location: samplePt, timestamp: now))
                     }
-                } else {
-                    trailSamples.append(LaserPointSample(location: pt, timestamp: now, strokeID: currentStrokeID))
                 }
+                if laserStyle == .dot {
+                    let cutoff = now - dotCometWindow
+                    current.points.removeAll { $0.timestamp < cutoff }
+                } else {
+                    let maxActiveAge = max(2.2, trailDuration + 1.0)
+                    let cutoff = now - maxActiveAge
+                    if current.points.count > 12 {
+                        current.points.removeAll { $0.timestamp < cutoff }
+                    }
+                }
+                strokes[strokes.count - 1] = current
             }
             startDisplayLinkIfNeeded()
             setNeedsDisplay()
 
         case .ended, .cancelled, .failed:
             lastTouchEndTimestamp = now
+            if var current = strokes.last, current.isActive {
+                current.isActive = false
+                current.endedAt = now
+                strokes[strokes.count - 1] = current
+            }
             startDisplayLinkIfNeeded()
             setNeedsDisplay()
 
@@ -138,6 +167,9 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
         guard displayLink == nil, window != nil else { return }
         let proxy = DisplayLinkProxy(target: self)
         let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        if #available(iOS 15.0, *) {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        }
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -149,19 +181,29 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
 
     private func handleDisplayLinkTick(_ link: CADisplayLink) {
         let now = CACurrentMediaTime()
-        let cutoff = now - max(0.35, trailDuration)
-        trailSamples.removeAll { $0.timestamp < cutoff }
+        let safeTrailDuration = max(0.35, trailDuration)
 
-        if let endTime = lastTouchEndTimestamp, now - endTime > 0.45 {
+        strokes.removeAll { stroke in
+            if stroke.isActive {
+                return false
+            }
+            guard let endedAt = stroke.endedAt else { return true }
+            if laserStyle == .dot && stroke.points.count <= 2 {
+                return (now - endedAt) >= dotFadeDuration
+            }
+            let totalLife = (laserStyle == .dot ? dotFadeDuration : (trailDwellBeforeFade + safeTrailDuration))
+            return (now - endedAt) >= totalLife
+        }
+
+        if let endTime = lastTouchEndTimestamp, (now - endTime) >= dotFadeDuration {
             activeDotPoint = nil
-            previousDotPoint = nil
             lastTouchEndTimestamp = nil
         }
 
         setNeedsDisplay()
 
         let isActivelyTouching = (singleTouchGesture?.state == .began || singleTouchGesture?.state == .changed)
-        if !isActivelyTouching && trailSamples.isEmpty && activeDotPoint == nil && hoverPoint == nil {
+        if !isActivelyTouching && strokes.isEmpty && activeDotPoint == nil && hoverPoint == nil {
             stopDisplayLink()
         }
     }
@@ -169,99 +211,187 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
     override func draw(_ rect: CGRect) {
         guard let cg = UIGraphicsGetCurrentContext() else { return }
         let now = CACurrentMediaTime()
+        let safeTrailDuration = max(0.35, trailDuration)
 
-        // 1. Draw fading trail segments (if any remain, even after switching style/tool)
-        if trailSamples.count >= 2 {
-            cg.saveGState()
-            cg.setLineCap(.round)
-            cg.setLineJoin(.round)
-            let safeDuration = max(0.35, trailDuration)
+        // 1. Render continuous smooth Bezier trails (zero bead overlap)
+        for stroke in strokes where stroke.points.count >= 2 {
+            if stroke.isActive {
+                let path = makeSmoothBezierPath(from: stroke.points.map(\.location))
+                drawGlowingStrokePath(
+                    path,
+                    in: cg,
+                    alpha: 1.0,
+                    outerWidth: laserStyle == .dot ? 5.0 : 6.5,
+                    coreWidth: laserStyle == .dot ? 2.0 : 2.8,
+                    glowBlur: laserStyle == .dot ? 9.0 : 13.0
+                )
+            } else if let endedAt = stroke.endedAt {
+                let elapsed = now - endedAt
+                if laserStyle == .dot {
+                    let progress = max(0.0, min(1.0, elapsed / dotFadeDuration))
+                    let alpha = CGFloat(pow(1.0 - progress, 1.35))
+                    guard alpha > 0.01 else { continue }
+                    let startIdx = min(stroke.points.count - 1, Int(Double(stroke.points.count - 1) * progress * 0.8))
+                    let sliced = Array(stroke.points[startIdx...]).map(\.location)
+                    guard sliced.count >= 2 else { continue }
+                    let path = makeSmoothBezierPath(from: sliced)
+                    drawGlowingStrokePath(path, in: cg, alpha: alpha, outerWidth: 5.0, coreWidth: 2.0, glowBlur: 9.0)
+                } else {
+                    let fadeElapsed = max(0.0, elapsed - trailDwellBeforeFade)
+                    let progress = max(0.0, min(1.0, fadeElapsed / safeTrailDuration))
+                    let alpha = CGFloat(pow(1.0 - progress, 1.35))
+                    guard alpha > 0.01 else { continue }
 
-            for i in 1..<trailSamples.count {
-                let a = trailSamples[i - 1]
-                let b = trailSamples[i]
-                guard a.strokeID == b.strokeID else { continue }
-                let age = now - b.timestamp
-                let life = max(0.0, min(1.0, 1.0 - (age / safeDuration)))
-                guard life > 0.01 else { continue }
+                    // Retract smoothly from tail toward head while fading
+                    let trimFraction = progress * progress * 0.78
+                    let startIdx = min(stroke.points.count - 2, Int(Double(stroke.points.count - 1) * trimFraction))
+                    let sliced = Array(stroke.points[startIdx...]).map(\.location)
+                    guard sliced.count >= 2 else { continue }
 
-                let width = CGFloat(2.0 + 7.5 * life)
-
-                // Outer glow
-                cg.setStrokeColor(laserColor.withAlphaComponent(CGFloat(0.42 * life)).cgColor)
-                cg.setLineWidth(width * 2.1)
-                cg.move(to: a.location)
-                cg.addLine(to: b.location)
-                cg.strokePath()
-
-                // Bright colored body
-                cg.setStrokeColor(laserColor.withAlphaComponent(CGFloat(0.88 * life)).cgColor)
-                cg.setLineWidth(width)
-                cg.move(to: a.location)
-                cg.addLine(to: b.location)
-                cg.strokePath()
-
-                // Hot white core
-                cg.setStrokeColor(UIColor.white.withAlphaComponent(CGFloat(0.85 * life)).cgColor)
-                cg.setLineWidth(max(1.2, width * 0.42))
-                cg.move(to: a.location)
-                cg.addLine(to: b.location)
-                cg.strokePath()
+                    let path = makeSmoothBezierPath(from: sliced)
+                    let widthScale = CGFloat(1.0 - progress * 0.35)
+                    drawGlowingStrokePath(
+                        path,
+                        in: cg,
+                        alpha: alpha,
+                        outerWidth: 6.5 * widthScale,
+                        coreWidth: 2.8 * widthScale,
+                        glowBlur: 13.0 * widthScale
+                    )
+                }
             }
-            cg.restoreGState()
         }
 
-        // 2. Draw active or fading dot (plus subtle motion comet in dot mode)
+        // 2. Render optical radial-gradient laser dot at active tip or Apple Pencil hover
         if let dot = activeDotPoint {
             let fadeFactor: CGFloat
+            let scaleFactor: CGFloat
             if let endTime = lastTouchEndTimestamp {
-                fadeFactor = CGFloat(max(0.0, min(1.0, 1.0 - ((now - endTime) / 0.45))))
+                let progress = max(0.0, min(1.0, (now - endTime) / dotFadeDuration))
+                fadeFactor = CGFloat(pow(1.0 - progress, 1.3))
+                scaleFactor = CGFloat(1.0 - progress * 0.25)
             } else {
                 fadeFactor = 1.0
+                scaleFactor = 1.0
             }
 
             if fadeFactor > 0.01 {
-                if laserStyle == .dot, let prev = previousDotPoint {
-                    let dist = hypot(dot.x - prev.x, dot.y - prev.y)
-                    if dist > 3.0 {
-                        cg.saveGState()
-                        cg.setLineCap(.round)
-                        cg.setStrokeColor(laserColor.withAlphaComponent(0.35 * fadeFactor).cgColor)
-                        cg.setLineWidth(10.0)
-                        cg.move(to: prev)
-                        cg.addLine(to: dot)
-                        cg.strokePath()
-                        cg.restoreGState()
-                    }
-                }
-                drawGlowDot(at: dot, alpha: fadeFactor, radius: 13.0, in: cg)
+                let baseRadius: CGFloat = (laserStyle == .dot) ? 16.0 : 12.5
+                drawOpticalLaserDot(at: dot, alpha: fadeFactor, radius: baseRadius * scaleFactor, in: cg)
             }
         } else if let hover = hoverPoint {
-            drawGlowDot(at: hover, alpha: 0.72, radius: 10.0, in: cg)
+            drawOpticalLaserDot(at: hover, alpha: 0.76, radius: 11.5, in: cg)
         }
     }
 
-    private func drawGlowDot(at point: CGPoint, alpha: CGFloat, radius: CGFloat, in cg: CGContext) {
+    private func drawGlowingStrokePath(
+        _ path: CGPath,
+        in cg: CGContext,
+        alpha: CGFloat,
+        outerWidth: CGFloat,
+        coreWidth: CGFloat,
+        glowBlur: CGFloat
+    ) {
         cg.saveGState()
+        cg.setAlpha(alpha)
+        cg.beginTransparencyLayer(auxiliaryInfo: nil)
+        cg.setLineCap(.round)
+        cg.setLineJoin(.round)
 
-        // Outer ambient halo
-        let outerRect = CGRect(x: point.x - radius * 1.4, y: point.y - radius * 1.4, width: radius * 2.8, height: radius * 2.8)
-        cg.setFillColor(laserColor.withAlphaComponent(0.24 * alpha).cgColor)
-        cg.fillEllipse(in: outerRect)
+        // Outer neon bloom pass
+        cg.saveGState()
+        cg.setShadow(offset: .zero, blur: glowBlur, color: laserColor.withAlphaComponent(0.95).cgColor)
+        cg.setStrokeColor(laserColor.cgColor)
+        cg.setLineWidth(outerWidth)
+        cg.addPath(path)
+        cg.strokePath()
+        cg.restoreGState()
 
-        // Mid glow ring
-        let midR = radius * 0.78
-        let midRect = CGRect(x: point.x - midR, y: point.y - midR, width: midR * 2, height: midR * 2)
-        cg.setFillColor(laserColor.withAlphaComponent(0.82 * alpha).cgColor)
-        cg.fillEllipse(in: midRect)
+        // Inner white-hot core pass
+        cg.saveGState()
+        cg.setShadow(offset: .zero, blur: 2.5, color: UIColor.white.withAlphaComponent(0.9).cgColor)
+        cg.setStrokeColor(UIColor.white.cgColor)
+        cg.setLineWidth(coreWidth)
+        cg.addPath(path)
+        cg.strokePath()
+        cg.restoreGState()
 
-        // Hot white core
-        let coreR = radius * 0.34
+        cg.endTransparencyLayer()
+        cg.restoreGState()
+    }
+
+    private func drawOpticalLaserDot(at point: CGPoint, alpha: CGFloat, radius: CGFloat, in cg: CGContext) {
+        cg.saveGState()
+        cg.setAlpha(alpha)
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let whiteCore = UIColor.white.cgColor
+        let tintedCore = blendedWithWhite(laserColor, whiteAmount: 0.55).withAlphaComponent(0.92).cgColor
+        let saturatedGlow = laserColor.withAlphaComponent(0.68).cgColor
+        let clearEdge = laserColor.withAlphaComponent(0.0).cgColor
+
+        let colors = [whiteCore, tintedCore, saturatedGlow, clearEdge] as CFArray
+        let locations: [CGFloat] = [0.0, 0.24, 0.54, 1.0]
+
+        if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) {
+            cg.drawRadialGradient(
+                gradient,
+                startCenter: point,
+                startRadius: 0,
+                endCenter: point,
+                endRadius: radius,
+                options: [.drawsAfterEndLocation]
+            )
+        }
+
+        // Crisp specular center dot
+        let coreR = max(2.2, radius * 0.22)
         let coreRect = CGRect(x: point.x - coreR, y: point.y - coreR, width: coreR * 2, height: coreR * 2)
-        cg.setFillColor(UIColor.white.withAlphaComponent(0.96 * alpha).cgColor)
+        cg.setFillColor(UIColor.white.withAlphaComponent(0.98).cgColor)
         cg.fillEllipse(in: coreRect)
 
         cg.restoreGState()
+    }
+
+    private func blendedWithWhite(_ color: UIColor, whiteAmount: CGFloat) -> UIColor {
+        var r: CGFloat = 1, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let t = max(0, min(1, whiteAmount))
+        return UIColor(
+            red: r + (1.0 - r) * t,
+            green: g + (1.0 - g) * t,
+            blue: b + (1.0 - b) * t,
+            alpha: a
+        )
+    }
+
+    private func makeSmoothBezierPath(from pts: [CGPoint]) -> CGPath {
+        let path = CGMutablePath()
+        guard let first = pts.first else { return path }
+
+        if pts.count == 1 {
+            path.move(to: first)
+            path.addLine(to: CGPoint(x: first.x + 0.5, y: first.y + 0.5))
+            return path
+        }
+
+        if pts.count == 2 {
+            path.move(to: first)
+            path.addLine(to: pts[1])
+            return path
+        }
+
+        path.move(to: first)
+        for i in 1..<(pts.count - 1) {
+            let curr = pts[i]
+            let next = pts[i + 1]
+            let mid = CGPoint(x: (curr.x + next.x) * 0.5, y: (curr.y + next.y) * 0.5)
+            path.addQuadCurve(to: mid, control: curr)
+        }
+        if let last = pts.last {
+            path.addLine(to: last)
+        }
+        return path
     }
 
     // MARK: - UIGestureRecognizerDelegate
@@ -272,13 +402,18 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
 }
 
 private final class LaserTouchGesture: UIGestureRecognizer {
-    var shouldAcceptTouch: ((UITouch) -> Bool)?
     private var trackedTouch: UITouch?
+    private var latestCoalescedTouches: [UITouch] = []
+
+    func coalescedLocations(in view: UIView?) -> [CGPoint] {
+        latestCoalescedTouches.map { $0.location(in: view) }
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
         if (event.allTouches?.count ?? touches.count) > 1 {
             trackedTouch = nil
+            latestCoalescedTouches.removeAll()
             state = .failed
             return
         }
@@ -286,11 +421,8 @@ private final class LaserTouchGesture: UIGestureRecognizer {
             state = .failed
             return
         }
-        if let shouldAcceptTouch, !shouldAcceptTouch(first) {
-            state = .failed
-            return
-        }
         trackedTouch = first
+        latestCoalescedTouches = [first]
         state = .began
     }
 
@@ -298,10 +430,12 @@ private final class LaserTouchGesture: UIGestureRecognizer {
         super.touchesMoved(touches, with: event)
         if (event.allTouches?.count ?? touches.count) > 1 {
             trackedTouch = nil
+            latestCoalescedTouches.removeAll()
             state = .cancelled
             return
         }
         if let tracked = trackedTouch, touches.contains(tracked) {
+            latestCoalescedTouches = event.coalescedTouches(for: tracked) ?? [tracked]
             state = .changed
         }
     }
@@ -309,6 +443,7 @@ private final class LaserTouchGesture: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
         if let tracked = trackedTouch, touches.contains(tracked) {
+            latestCoalescedTouches = [tracked]
             trackedTouch = nil
             state = .ended
         }
@@ -317,11 +452,13 @@ private final class LaserTouchGesture: UIGestureRecognizer {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
         trackedTouch = nil
+        latestCoalescedTouches.removeAll()
         state = .cancelled
     }
 
     override func reset() {
         super.reset()
         trackedTouch = nil
+        latestCoalescedTouches.removeAll()
     }
 }

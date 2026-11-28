@@ -125,6 +125,38 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         )
         XCTAssertLessThanOrEqual(clamped.x, container.width - 214)
         XCTAssertLessThanOrEqual(clamped.y, container.height - 39)
+
+        let topCentered = FloatingToolbarLayoutEngine.clampedCenter(
+            for: .top,
+            normalizedPoint: CGPoint(x: 0.2, y: 0.1),
+            toolbarSize: CGSize(width: 396, height: 78),
+            containerSize: container
+        )
+        XCTAssertEqual(topCentered.x, container.width * 0.5, accuracy: 0.01)
+
+        let bottomCentered = FloatingToolbarLayoutEngine.clampedCenter(
+            for: .bottom,
+            normalizedPoint: CGPoint(x: 0.8, y: 0.9),
+            toolbarSize: CGSize(width: 396, height: 78),
+            containerSize: container
+        )
+        XCTAssertEqual(bottomCentered.x, container.width * 0.5, accuracy: 0.01)
+
+        let leftCentered = FloatingToolbarLayoutEngine.clampedCenter(
+            for: .left,
+            normalizedPoint: CGPoint(x: 0.1, y: 0.2),
+            toolbarSize: CGSize(width: 78, height: 396),
+            containerSize: container
+        )
+        XCTAssertEqual(leftCentered.y, container.height * 0.5, accuracy: 0.01)
+
+        let rightCentered = FloatingToolbarLayoutEngine.clampedCenter(
+            for: .right,
+            normalizedPoint: CGPoint(x: 0.9, y: 0.8),
+            toolbarSize: CGSize(width: 78, height: 396),
+            containerSize: container
+        )
+        XCTAssertEqual(rightCentered.y, container.height * 0.5, accuracy: 0.01)
     }
 
     func testBoxLassoSelectionEngineSelectTranslateScaleRecolorDuplicateDelete() {

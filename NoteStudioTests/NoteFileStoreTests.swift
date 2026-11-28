@@ -154,4 +154,27 @@ final class NoteFileStoreTests: XCTestCase {
         store.deletePageAssets(noteID: noteID, pageID: page1)
         XCTAssertTrue(store.loadHighlights(noteID: noteID, pageID: page1).isEmpty)
     }
+
+    func testBookmarksRoundTripToggleAndPageDeleteCleanup() throws {
+        let noteID = UUID()
+        let page1 = UUID()
+        let page2 = UUID()
+
+        let toggledOn = try store.toggleBookmark(noteID: noteID, pageID: page1, defaultTitle: "Page 1")
+        XCTAssertEqual(toggledOn.count, 1)
+        XCTAssertEqual(toggledOn[0].title, "Page 1")
+
+        var custom = PageBookmark(pageID: page2, title: "Chapter 2", colorHex: "#EF4444")
+        try store.upsertBookmark(custom, noteID: noteID)
+        custom.title = "Chapter 2 (Key)"
+        let updated = try store.upsertBookmark(custom, noteID: noteID)
+        XCTAssertEqual(updated.count, 2)
+        XCTAssertEqual(store.loadBookmarks(for: noteID).first(where: { $0.id == custom.id })?.title, "Chapter 2 (Key)")
+
+        let toggledOff = try store.toggleBookmark(noteID: noteID, pageID: page1, defaultTitle: "Page 1")
+        XCTAssertEqual(toggledOff.count, 1)
+
+        store.deletePageAssets(noteID: noteID, pageID: page2)
+        XCTAssertTrue(store.loadBookmarks(for: noteID).isEmpty)
+    }
 }

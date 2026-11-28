@@ -77,4 +77,43 @@ final class PDFServiceTests: XCTestCase {
         let exportedDoc = PDFDocument(data: pdfData)
         XCTAssertEqual(exportedDoc?.pageCount, 2)
     }
+
+    func testExtractPDFOutlineHierarchyAndSearch() {
+        let doc = PDFDocument()
+        for idx in 0..<3 {
+            let page = PDFPage()
+            doc.insert(page, at: idx)
+        }
+
+        let root = PDFOutline()
+        let chapter1 = PDFOutline()
+        chapter1.label = "Chapter 1: Physiology"
+        chapter1.destination = PDFDestination(page: doc.page(at: 0)!, at: CGPoint(x: 0, y: 700))
+
+        let section1 = PDFOutline()
+        section1.label = "1.1 Homeostasis"
+        section1.action = PDFActionGoTo(destination: PDFDestination(page: doc.page(at: 1)!, at: CGPoint(x: 0, y: 700)))
+        chapter1.insertChild(section1, at: 0)
+
+        let chapter2 = PDFOutline()
+        chapter2.label = "Chapter 2: Anatomy"
+        chapter2.destination = PDFDestination(page: doc.page(at: 2)!, at: CGPoint(x: 0, y: 700))
+
+        root.insertChild(chapter1, at: 0)
+        root.insertChild(chapter2, at: 1)
+        doc.outlineRoot = root
+
+        let extracted = PDFService.extractOutline(from: doc)
+        XCTAssertEqual(extracted.count, 2)
+        XCTAssertEqual(extracted[0].title, "Chapter 1: Physiology")
+        XCTAssertEqual(extracted[0].pageIndex, 0)
+        XCTAssertEqual(extracted[0].children.count, 1)
+        XCTAssertEqual(extracted[0].children[0].title, "1.1 Homeostasis")
+        XCTAssertEqual(extracted[0].children[0].pageIndex, 1)
+        XCTAssertEqual(extracted[1].pageIndex, 2)
+
+        let filtered = PDFOutlineNode.flattened(extracted, matching: "homeostasis")
+        XCTAssertEqual(filtered.count, 1)
+        XCTAssertEqual(filtered[0].title, "1.1 Homeostasis")
+    }
 }
