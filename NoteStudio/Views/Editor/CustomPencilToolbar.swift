@@ -134,7 +134,7 @@ struct CustomPencilToolbar: View {
             }
         }
         .padding(.horizontal, isVertical ? 8 : 10)
-        .padding(.vertical, isVertical ? 10 : 7)
+        .padding(.vertical, isVertical ? 10 : 6)
         .studioFloatingSurface(cornerRadius: 16, isHighlighted: isDragging, shadowRadius: isDragging ? 14 : 10)
         .scaleEffect(isDragging ? 1.02 : 1.0)
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: showsContextRow)
@@ -201,7 +201,7 @@ struct CustomPencilToolbar: View {
         Image(systemName: isVertical ? "circle.grid.3x2.fill" : "circle.grid.2x3.fill")
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(StudioTheme.textSecondary)
-            .frame(width: isVertical ? 32 : 22, height: isVertical ? 22 : 32)
+            .frame(width: isVertical ? 30 : 22, height: isVertical ? 22 : 30)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
                 withAnimation(.spring(duration: 0.25)) {

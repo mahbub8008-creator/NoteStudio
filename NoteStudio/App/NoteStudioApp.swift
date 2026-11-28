@@ -27,6 +27,7 @@ struct NoteStudioApp: App {
             LibrarySplitView()
                 .environment(settings)
                 .tint(StudioTheme.accent)
+                .statusBarHidden(settings.hideStatusBar)
                 .onAppear {
                     seedInitialLibraryIfNeeded()
                     syncIdleTimer()

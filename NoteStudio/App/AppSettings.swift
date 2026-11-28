@@ -99,6 +99,10 @@ final class AppSettings {
         didSet { defaults.set(keepScreenAwake, forKey: Keys.keepScreenAwake) }
     }
 
+    var hideStatusBar: Bool {
+        didSet { defaults.set(hideStatusBar, forKey: Keys.hideStatusBar) }
+    }
+
     private enum Keys {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
@@ -123,6 +127,8 @@ final class AppSettings {
         static let customToolColors = "settings.customToolColors"
         static let toolbarContextRowExpanded = "settings.toolbarContextRowExpanded"
         static let keepScreenAwake = "settings.keepScreenAwake"
+        static let hideStatusBar = "settings.hideStatusBar"
+        static let didAlignTopToolbarRowV1 = "settings.didAlignTopToolbarRowV1"
     }
 
     init() {
@@ -231,5 +237,12 @@ final class AppSettings {
         }
 
         self.keepScreenAwake = defaults.bool(forKey: Keys.keepScreenAwake)
+        self.hideStatusBar = defaults.bool(forKey: Keys.hideStatusBar)
+
+        if !defaults.bool(forKey: Keys.didAlignTopToolbarRowV1) {
+            defaults.set(true, forKey: Keys.didAlignTopToolbarRowV1)
+            self.toolbarDockPosition = .top
+            defaults.set(ToolbarDockPosition.top.rawValue, forKey: Keys.toolbarDockPosition)
+        }
     }
 }

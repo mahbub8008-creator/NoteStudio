@@ -270,6 +270,7 @@ struct MultiDocumentWorkspaceView: View {
     }
 
     var body: some View {
+        let topRowInset: CGFloat = workspace.isSplitActive ? 34 : 6
         VStack(spacing: 0) {
             tabBarView
             ZStack {
@@ -277,17 +278,17 @@ struct MultiDocumentWorkspaceView: View {
                     .overlay(alignment: .topLeading) {
                         leftFloatingPanel
                             .padding(.leading, 12)
-                            .padding(.top, workspace.isSplitActive ? 36 : 10)
+                            .padding(.top, topRowInset)
                     }
                     .overlay(alignment: .topTrailing) {
                         if focusedNote != nil {
                             rightFloatingPanel
                                 .padding(.trailing, 12)
-                                .padding(.top, workspace.isSplitActive ? 36 : 10)
+                                .padding(.top, topRowInset)
                         }
                     }
 
-                FloatingToolbarContainer(session: session) { snapped in
+                FloatingToolbarContainer(session: session, topInset: topRowInset) { snapped in
                     if !snapped {
                         alertMessage = "Draw a highlight stroke or a line, circle, triangle, or rectangle first, then tap Snap Shape (or hold Apple Pencil briefly at the end of a stroke)."
                     }
@@ -295,6 +296,7 @@ struct MultiDocumentWorkspaceView: View {
             }
             .coordinateSpace(name: "floatingWorkspace")
         }
+        .statusBarHidden(settings.hideStatusBar)
         .background(StudioTheme.canvas)
         .overlay {
             if workspace.isImportingExternalFile {
@@ -337,7 +339,7 @@ struct MultiDocumentWorkspaceView: View {
                 .padding(.vertical, 6)
             }
         }
-        .background(StudioTheme.surfaceBase)
+        .background(StudioTheme.surfaceBase, ignoresSafeAreaEdges: .top)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(StudioTheme.border)

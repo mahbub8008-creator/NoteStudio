@@ -334,4 +334,41 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertEqual(StudioTheme.uiAccent.resolvedColor(with: darkTraits).hexString, "#2DD4BF")
         XCTAssertEqual(StudioTheme.uiAccent.resolvedColor(with: lightTraits).hexString, "#0D9488")
     }
+
+    func testHideStatusBarPersistence() {
+        let settings = AppSettings.shared
+        let initial = settings.hideStatusBar
+        defer { settings.hideStatusBar = initial }
+
+        settings.hideStatusBar = true
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: "settings.hideStatusBar"))
+
+        settings.hideStatusBar = false
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: "settings.hideStatusBar"))
+    }
+
+    func testTopDockedToolbarAlignsWithTopInset() {
+        let container = CGSize(width: 1024, height: 768)
+        let toolbarSize = CGSize(width: 396, height: 42)
+
+        let singlePaneCenter = FloatingToolbarLayoutEngine.clampedCenter(
+            for: .top,
+            normalizedPoint: CGPoint(x: 0.5, y: 0.5),
+            toolbarSize: toolbarSize,
+            containerSize: container,
+            inset: 6,
+            topInset: 6
+        )
+        XCTAssertEqual(singlePaneCenter.y - toolbarSize.height * 0.5, 6.0, accuracy: 0.01)
+
+        let splitPaneCenter = FloatingToolbarLayoutEngine.clampedCenter(
+            for: .top,
+            normalizedPoint: CGPoint(x: 0.5, y: 0.5),
+            toolbarSize: toolbarSize,
+            containerSize: container,
+            inset: 6,
+            topInset: 34
+        )
+        XCTAssertEqual(splitPaneCenter.y - toolbarSize.height * 0.5, 34.0, accuracy: 0.01)
+    }
 }

@@ -240,6 +240,7 @@ struct LibrarySplitView: View {
             MultiDocumentWorkspaceView(workspace: workspace) {
                 workspace.isPresented = false
             }
+            .statusBarHidden(settings.hideStatusBar)
         }
         .sheet(isPresented: $showNewNoteSheet) {
             CustomNewNoteSheet(defaultTemplate: settings.defaultTemplate, defaultTheme: settings.defaultTheme, subject: currentSubject) { created in

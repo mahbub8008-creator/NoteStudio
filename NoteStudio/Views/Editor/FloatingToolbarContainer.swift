@@ -31,7 +31,8 @@ enum FloatingToolbarLayoutEngine {
         normalizedPoint: CGPoint,
         toolbarSize: CGSize,
         containerSize: CGSize,
-        inset: CGFloat = 14
+        inset: CGFloat = 14,
+        topInset: CGFloat? = nil
     ) -> CGPoint {
         let w = max(1, containerSize.width)
         let h = max(1, containerSize.height)
@@ -39,9 +40,10 @@ enum FloatingToolbarLayoutEngine {
         let halfW = toolbarSize.width * 0.5
         let halfH = toolbarSize.height * 0.5
 
+        let effectiveTopInset = topInset ?? inset
         let minX = min(w * 0.5, inset + halfW)
         let maxX = max(w * 0.5, w - inset - halfW)
-        let minY = min(h * 0.5, inset + halfH)
+        let minY = min(h * 0.5, effectiveTopInset + halfH)
         let maxY = max(h * 0.5, h - inset - halfH)
 
         let rawX = normalizedPoint.x * w
@@ -88,7 +90,7 @@ enum FloatingToolbarLayoutEngine {
 }
 
 private struct FloatingToolbarSizePreferenceKey: PreferenceKey {
-    static var defaultValue: CGSize = CGSize(width: 396, height: 78)
+    static var defaultValue: CGSize = CGSize(width: 396, height: 42)
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         let next = nextValue()
         if next.width > 0 && next.height > 0 {
@@ -101,9 +103,10 @@ struct FloatingToolbarContainer: View {
     let session: EditorSessionController
     @Environment(AppSettings.self) private var settings
 
+    var topInset: CGFloat = 6
     let onSnapFeedback: (Bool) -> Void
 
-    @State private var toolbarSize: CGSize = CGSize(width: 396, height: 78)
+    @State private var toolbarSize: CGSize = CGSize(width: 396, height: 42)
     @State private var dragStartCenter: CGPoint?
     @State private var dragTranslation: CGSize = .zero
     @State private var isDragging: Bool = false
@@ -119,7 +122,8 @@ struct FloatingToolbarContainer: View {
                 normalizedPoint: savedNormalized,
                 toolbarSize: toolbarSize,
                 containerSize: containerSize,
-                inset: edgeInset
+                inset: edgeInset,
+                topInset: topInset
             )
             let anchorCenter = dragStartCenter ?? baseCenter
             let rawLiveCenter = CGPoint(
@@ -135,11 +139,15 @@ struct FloatingToolbarContainer: View {
                     ),
                     toolbarSize: toolbarSize,
                     containerSize: containerSize,
-                    inset: edgeInset
+                    inset: edgeInset,
+                    topInset: topInset
                 )
                 : baseCenter
             let activeDockPosition: ToolbarDockPosition = isDragging ? .floating : settings.toolbarDockPosition
             let activeIsVertical = activeDockPosition.isVertical
+            let maxToolbarWidth: CGFloat = (activeDockPosition == .top)
+                ? max(180, containerSize.width - 208)
+                : max(220, containerSize.width - edgeInset * 2)
 
             ZStack(alignment: .topLeading) {
                 CustomPencilToolbar(
@@ -148,7 +156,7 @@ struct FloatingToolbarContainer: View {
                     dockPosition: activeDockPosition,
                     isDragging: isDragging,
                     maxAvailableSize: CGSize(
-                        width: max(220, containerSize.width - edgeInset * 2),
+                        width: maxToolbarWidth,
                         height: max(220, containerSize.height - edgeInset * 2)
                     ),
                     onDragChanged: { translation in
@@ -164,19 +172,31 @@ struct FloatingToolbarContainer: View {
                             x: start.x + translation.width,
                             y: start.y + translation.height
                         )
-                        let normalized = FloatingToolbarLayoutEngine.resolveFreePosition(
-                            center: finalCenter,
-                            toolbarSize: toolbarSize,
-                            containerSize: containerSize,
-                            inset: edgeInset
-                        )
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                            settings.toolbarDockPosition = .floating
-                            settings.toolbarFloatingX = Double(normalized.x)
-                            settings.toolbarFloatingY = Double(normalized.y)
-                            dragStartCenter = nil
-                            dragTranslation = .zero
-                            isDragging = false
+                        if finalCenter.y - toolbarSize.height * 0.5 <= topInset + 28 {
+                            let snappedY = Double((topInset + toolbarSize.height * 0.5) / max(1, containerSize.height))
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                settings.toolbarDockPosition = .top
+                                settings.toolbarFloatingX = 0.5
+                                settings.toolbarFloatingY = snappedY
+                                dragStartCenter = nil
+                                dragTranslation = .zero
+                                isDragging = false
+                            }
+                        } else {
+                            let normalized = FloatingToolbarLayoutEngine.resolveFreePosition(
+                                center: finalCenter,
+                                toolbarSize: toolbarSize,
+                                containerSize: containerSize,
+                                inset: edgeInset
+                            )
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                settings.toolbarDockPosition = .floating
+                                settings.toolbarFloatingX = Double(normalized.x)
+                                settings.toolbarFloatingY = Double(normalized.y)
+                                dragStartCenter = nil
+                                dragTranslation = .zero
+                                isDragging = false
+                            }
                         }
                     },
                     onSnapFeedback: onSnapFeedback

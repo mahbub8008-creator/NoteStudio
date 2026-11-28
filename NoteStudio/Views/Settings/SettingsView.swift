@@ -32,7 +32,8 @@ struct SettingsView: View {
 
                 Section("Display") {
                     Toggle("Keep iPad Awake", isOn: $bindableSettings.keepScreenAwake)
-                    Text("Prevents the screen from auto-locking while NoteStudio is open.")
+                    Toggle("Hide Status Bar (Date & Time)", isOn: $bindableSettings.hideStatusBar)
+                    Text("Keep the screen from auto-locking or hide the top iPad date, time, and battery bar while using NoteStudio.")
                         .font(.caption)
                         .foregroundStyle(StudioTheme.textSecondary)
                 }
@@ -144,6 +145,7 @@ struct SettingsView: View {
                 Text(statusMessage ?? "")
             }
         }
+        .statusBarHidden(settings.hideStatusBar)
     }
 
     private func exportBackup() {
