@@ -204,10 +204,8 @@ final class EditorSessionController {
                 width: highlighterWidth
             )
         case .eraser:
-            let eraserType: PKEraserTool.EraserType = (eraserStyle == .vector) ? .vector : .bitmap
-            let minW = PKEraserTool.minimumWidth(for: eraserType)
-            let maxW = PKEraserTool.maximumWidth(for: eraserType)
-            let clamped = min(maxW, max(minW, eraserWidth))
+            let eraserType: PKEraserTool.EraserType = (eraserStyle == .vector) ? .vector : .fixedWidthBitmap
+            let clamped = min(64.0, max(6.0, eraserWidth))
             return PKEraserTool(eraserType, width: clamped)
         case .lasso, .laser:
             return PKLassoTool()

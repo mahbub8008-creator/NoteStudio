@@ -172,11 +172,8 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         session.eraserStyle = .vector
         session.eraserWidth = 34.0
         if let eraser = session.currentPKTool as? PKEraserTool {
-            let expected = min(
-                PKEraserTool.maximumWidth(for: .vector),
-                max(PKEraserTool.minimumWidth(for: .vector), 34.0)
-            )
-            XCTAssertEqual(eraser.width, expected, accuracy: 0.1)
+            XCTAssertEqual(eraser.eraserType, .vector)
+            XCTAssertEqual(eraser.width, 34.0, accuracy: 0.1)
         } else {
             XCTFail("Expected PKEraserTool for vector eraser")
         }
@@ -184,11 +181,8 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         session.eraserStyle = .bitmap
         session.eraserWidth = 48.0
         if let eraser = session.currentPKTool as? PKEraserTool {
-            let expected = min(
-                PKEraserTool.maximumWidth(for: .bitmap),
-                max(PKEraserTool.minimumWidth(for: .bitmap), 48.0)
-            )
-            XCTAssertEqual(eraser.width, expected, accuracy: 0.1)
+            XCTAssertEqual(eraser.eraserType, .fixedWidthBitmap)
+            XCTAssertEqual(eraser.width, 48.0, accuracy: 0.1)
         } else {
             XCTFail("Expected PKEraserTool for bitmap eraser")
         }
