@@ -247,6 +247,22 @@ final class EditorSessionController {
         }
     }
 
+    func unregisterCanvas(
+        _ canvasView: PKCanvasView,
+        singlePageView: SinglePageCanvasUIView? = nil
+    ) {
+        registeredCanvases.remove(canvasView)
+        if let singlePageView {
+            registeredPageViews.remove(singlePageView)
+        }
+        if activeCanvasView === canvasView {
+            activeCanvasView = nil
+        }
+        if let singlePageView, activeSinglePageView === singlePageView {
+            activeSinglePageView = nil
+        }
+    }
+
     func applyCurrentToolToAllCanvases() {
         let tool = currentPKTool
         for canvas in registeredCanvases.allObjects {

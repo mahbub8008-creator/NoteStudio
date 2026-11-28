@@ -15,6 +15,9 @@ struct PageManagerSheet: View {
     @State private var selectedTab: PageNavigatorTab
     @State private var bookmarks: [PageBookmark] = []
     @State private var outlineNodes: [PDFOutlineNode] = []
+    @State private var sharedPDFDocument: PDFDocument?
+    @State private var isLoadingOutline: Bool = false
+    @State private var jumpPageText: String = ""
     @State private var outlineSearchQuery: String = ""
     @State private var editingBookmark: PageBookmark?
     @State private var errorMessage: String?
@@ -121,8 +124,8 @@ struct PageManagerSheet: View {
             } message: {
                 Text(errorMessage ?? "")
             }
-            .onAppear {
-                loadNavigatorData()
+            .task(id: note.id) {
+                await loadNavigatorDataAsync()
             }
         }
     }
@@ -138,14 +141,43 @@ struct PageManagerSheet: View {
     // MARK: - Pages Grid
 
     private var pagesGridView: some View {
-        ScrollView {
-            LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(Array(note.pages.enumerated()), id: \.element.id) { index, pageMeta in
-                    let pageBookmark = bookmarks.first { $0.pageID == pageMeta.id }
-                    VStack(spacing: 8) {
-                        ZStack(alignment: .topTrailing) {
-                            PageThumbnailView(note: note, pageIndex: index, pageMeta: pageMeta)
-                                .frame(height: 195)
+        VStack(spacing: 0) {
+            if note.pages.count > 10 {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.forward.to.line")
+                        .foregroundStyle(.secondary)
+                    TextField("Jump to page (1–\(note.pages.count))", text: $jumpPageText)
+                        .keyboardType(.numberPad)
+                        .textFieldStyle(.plain)
+                        .onSubmit {
+                            jumpToEnteredPage()
+                        }
+                    Button("Go") {
+                        jumpToEnteredPage()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .disabled(Int(jumpPageText.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+            }
+
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(Array(note.pages.enumerated()), id: \.element.id) { index, pageMeta in
+                        let pageBookmark = bookmarks.first { $0.pageID == pageMeta.id }
+                        VStack(spacing: 8) {
+                            ZStack(alignment: .topTrailing) {
+                                PageThumbnailView(
+                                    note: note,
+                                    pageIndex: index,
+                                    pageMeta: pageMeta,
+                                    pdfDocument: sharedPDFDocument
+                                )
+                                    .frame(height: 195)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10)
@@ -253,6 +285,7 @@ struct PageManagerSheet: View {
             }
             .padding(20)
         }
+        }
     }
 
     // MARK: - Bookmarks List
@@ -280,7 +313,12 @@ struct PageManagerSheet: View {
                             dismiss()
                         } label: {
                             HStack(spacing: 12) {
-                                PageThumbnailView(note: note, pageIndex: pageIdx, pageMeta: pageMeta)
+                                PageThumbnailView(
+                                    note: note,
+                                    pageIndex: pageIdx,
+                                    pageMeta: pageMeta,
+                                    pdfDocument: sharedPDFDocument
+                                )
                                     .frame(width: 44, height: 56)
                                     .clipShape(RoundedRectangle(cornerRadius: 5))
                                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.primary.opacity(0.15), lineWidth: 0.8))
@@ -350,7 +388,13 @@ struct PageManagerSheet: View {
 
     @ViewBuilder
     private var outlineListView: some View {
-        if outlineNodes.isEmpty {
+        if isLoadingOutline {
+            VStack(spacing: 12) {
+                Spacer()
+                ProgressView("Loading PDF outline...")
+                Spacer()
+            }
+        } else if outlineNodes.isEmpty {
             ContentUnavailableView {
                 Label("No Embedded Outline", systemImage: "list.bullet.indent")
             } description: {
@@ -459,9 +503,47 @@ struct PageManagerSheet: View {
 
     // MARK: - Data & Actions
 
-    private func loadNavigatorData() {
+    private func loadNavigatorDataAsync() async {
         bookmarks = NoteFileStore.shared.loadBookmarks(for: note.id)
-        outlineNodes = PDFService.extractOutline(for: note)
+        guard note.kind == .pdf else {
+            sharedPDFDocument = nil
+            outlineNodes = []
+            return
+        }
+
+        isLoadingOutline = true
+        let pdfURL = NoteFileStore.shared.sourcePDFURL(for: note.id)
+        let loaded = await Task.detached(priority: .userInitiated) { () -> (PDFDocumentBox, [PDFOutlineNode]) in
+            let doc = PDFDocument(url: pdfURL)
+            let outline = doc.map { PDFService.extractOutline(from: $0) } ?? []
+            return (PDFDocumentBox(doc), outline)
+        }.value
+
+        sharedPDFDocument = loaded.0.document
+        outlineNodes = loaded.1
+        isLoadingOutline = false
+    }
+
+    private func reloadPDFDocumentAfterMutation() {
+        PDFThumbnailCache.shared.clearAll()
+        guard note.kind == .pdf else { return }
+        let pdfURL = NoteFileStore.shared.sourcePDFURL(for: note.id)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let box = PDFDocumentBox(PDFDocument(url: pdfURL))
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.sharedPDFDocument = box.document
+                }
+            }
+        }
+    }
+
+    private func jumpToEnteredPage() {
+        let trimmed = jumpPageText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pageNumber = Int(trimmed) else { return }
+        let targetIndex = max(0, min(note.pages.count - 1, pageNumber - 1))
+        currentPageIndex = targetIndex
+        dismiss()
     }
 
     private func openNewBookmarkEditorForCurrentPage() {
@@ -509,6 +591,7 @@ struct PageManagerSheet: View {
             _ = try PDFService.insertBlankPage(into: note, afterIndex: index)
             try modelContext.save()
             currentPageIndex = min(index + 1, note.pages.count - 1)
+            reloadPDFDocumentAfterMutation()
             onPagesMutated()
         } catch {
             errorMessage = error.localizedDescription
@@ -520,6 +603,7 @@ struct PageManagerSheet: View {
             _ = try PDFService.duplicatePage(in: note, at: index)
             try modelContext.save()
             currentPageIndex = index + 1
+            reloadPDFDocumentAfterMutation()
             onPagesMutated()
         } catch {
             errorMessage = error.localizedDescription
@@ -530,6 +614,7 @@ struct PageManagerSheet: View {
         do {
             try PDFService.rotatePage(in: note, at: index, clockwise: clockwise)
             try modelContext.save()
+            reloadPDFDocumentAfterMutation()
             onPagesMutated()
         } catch {
             errorMessage = error.localizedDescription
@@ -541,6 +626,7 @@ struct PageManagerSheet: View {
             try PDFService.movePage(in: note, from: source, to: dest)
             try modelContext.save()
             currentPageIndex = dest
+            reloadPDFDocumentAfterMutation()
             onPagesMutated()
         } catch {
             errorMessage = error.localizedDescription
@@ -553,6 +639,7 @@ struct PageManagerSheet: View {
             try modelContext.save()
             currentPageIndex = max(0, min(currentPageIndex, note.pages.count - 1))
             bookmarks = NoteFileStore.shared.loadBookmarks(for: note.id)
+            reloadPDFDocumentAfterMutation()
             onBookmarksChanged()
             onPagesMutated()
         } catch {
@@ -629,34 +716,79 @@ private struct BookmarkEditorSheet: View {
     }
 }
 
+private final class PDFDocumentBox: @unchecked Sendable {
+    let document: PDFDocument?
+    init(_ document: PDFDocument?) {
+        self.document = document
+    }
+}
+
 private struct PageThumbnailView: View {
     let note: NoteDocument
     let pageIndex: Int
     let pageMeta: PageMeta
+    let pdfDocument: PDFDocument?
+
+    @State private var renderedPDFImage: UIImage?
+    private let targetSize = CGSize(width: 240, height: 310)
 
     var body: some View {
         ZStack {
-            if note.kind == .pdf,
-               let doc = PDFDocument(url: NoteFileStore.shared.sourcePDFURL(for: note.id)),
-               let page = doc.page(at: pageIndex) {
-                Image(uiImage: page.thumbnail(of: CGSize(width: 240, height: 310), for: .mediaBox))
-                    .resizable()
-                    .scaledToFit()
+            if note.kind == .pdf {
+                if let img = renderedPDFImage ?? PDFThumbnailCache.shared.cachedThumbnail(
+                    noteID: note.id,
+                    pageID: pageMeta.id,
+                    pageIndex: pageIndex,
+                    rotation: pageMeta.rotation,
+                    size: targetSize
+                ) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    ZStack {
+                        Color(.systemBackground)
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
             } else {
                 PaperTemplateBackgroundView(
                     template: pageMeta.templateOverride ?? note.template,
                     theme: note.theme
                 )
-            }
-
-            let drawing = NoteFileStore.shared.loadDrawing(noteID: note.id, pageID: pageMeta.id)
-            if !drawing.strokes.isEmpty {
-                let inkImg = drawing.image(from: CGRect(origin: .zero, size: PDFService.defaultPageSize), scale: 0.5)
-                Image(uiImage: inkImg)
-                    .resizable()
-                    .scaledToFit()
+                let drawing = NoteFileStore.shared.loadDrawing(noteID: note.id, pageID: pageMeta.id)
+                if !drawing.strokes.isEmpty {
+                    let inkImg = drawing.image(from: CGRect(origin: .zero, size: PDFService.defaultPageSize), scale: 0.5)
+                    Image(uiImage: inkImg)
+                        .resizable()
+                        .scaledToFit()
+                }
             }
         }
         .background(Color.white)
+        .task(id: "\(pageMeta.id.uuidString)-\(pageIndex)-\(pageMeta.rotation)-\(pdfDocument != nil)") {
+            guard note.kind == .pdf, let doc = pdfDocument else { return }
+            if let hit = PDFThumbnailCache.shared.cachedThumbnail(
+                noteID: note.id,
+                pageID: pageMeta.id,
+                pageIndex: pageIndex,
+                rotation: pageMeta.rotation,
+                size: targetSize
+            ) {
+                renderedPDFImage = hit
+                return
+            }
+            PDFThumbnailCache.shared.renderThumbnail(
+                document: doc,
+                noteID: note.id,
+                pageID: pageMeta.id,
+                pageIndex: pageIndex,
+                rotation: pageMeta.rotation,
+                targetSize: targetSize
+            ) { image in
+                renderedPDFImage = image
+            }
+        }
     }
 }

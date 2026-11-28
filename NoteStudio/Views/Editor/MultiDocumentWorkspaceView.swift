@@ -410,7 +410,7 @@ struct MultiDocumentWorkspaceView: View {
                 .frame(maxWidth: 160)
 
             Button {
-                PDFService.refreshThumbnail(for: note)
+                PDFService.refreshThumbnailAsync(for: note)
                 try? modelContext.save()
                 workspace.closeTab(note.id)
             } label: {
@@ -463,7 +463,7 @@ struct MultiDocumentWorkspaceView: View {
             Button {
                 for id in workspace.openNoteIDs {
                     if let n = activeNotes.first(where: { $0.id == id }) {
-                        PDFService.refreshThumbnail(for: n)
+                        PDFService.refreshThumbnailAsync(for: n)
                     }
                 }
                 try? modelContext.save()

@@ -116,4 +116,57 @@ final class PDFServiceTests: XCTestCase {
         XCTAssertEqual(filtered.count, 1)
         XCTAssertEqual(filtered[0].title, "1.1 Homeostasis")
     }
+
+    @MainActor
+    func testImportPDFAsyncAndThumbnailCache() async throws {
+        let doc = PDFDocument()
+        for idx in 0..<5 {
+            doc.insert(PDFPage(), at: idx)
+        }
+        let pdfURL = tempRoot.appendingPathComponent("LargeSample.pdf")
+        XCTAssertTrue(doc.write(to: pdfURL))
+
+        let schema = Schema([NoteDivider.self, SubjectFolder.self, NoteTag.self, NoteDocument.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+
+        let imported = try await PDFService.importPDFAsync(
+            from: pdfURL,
+            store: store,
+            context: container.mainContext
+        )
+        XCTAssertEqual(imported.title, "LargeSample")
+        XCTAssertEqual(imported.pages.count, 5)
+        XCTAssertNotNil(store.loadThumbnail(noteID: imported.id))
+
+        let cache = PDFThumbnailCache()
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 52)).image { _ in }
+        cache.storeThumbnail(
+            img,
+            noteID: imported.id,
+            pageID: imported.pages[0].id,
+            pageIndex: 0,
+            rotation: 0,
+            size: CGSize(width: 240, height: 310)
+        )
+        XCTAssertNotNil(
+            cache.cachedThumbnail(
+                noteID: imported.id,
+                pageID: imported.pages[0].id,
+                pageIndex: 0,
+                rotation: 0,
+                size: CGSize(width: 240, height: 310)
+            )
+        )
+        cache.clearAll()
+        XCTAssertNil(
+            cache.cachedThumbnail(
+                noteID: imported.id,
+                pageID: imported.pages[0].id,
+                pageIndex: 0,
+                rotation: 0,
+                size: CGSize(width: 240, height: 310)
+            )
+        )
+    }
 }

@@ -41,7 +41,7 @@ final class OfficeImportService: NSObject, ObservableObject, WKNavigationDelegat
     ) async throws -> NoteDocument {
         let ext = externalURL.pathExtension.lowercased()
         if ext == "pdf" {
-            return try PDFService.importPDF(from: externalURL, subject: subject, store: store, context: context)
+            return try await PDFService.importPDFAsync(from: externalURL, subject: subject, store: store, context: context)
         }
 
         let accessed = externalURL.startAccessingSecurityScopedResource()

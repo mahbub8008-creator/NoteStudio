@@ -93,6 +93,9 @@ final class NoteDocument {
     var subject: SubjectFolder?
     var tags: [NoteTag] = []
 
+    @Transient private var cachedPages: [PageMeta]? = nil
+    @Transient private var cachedPagesSourceJSON: String? = nil
+
     init(
         id: UUID = UUID(),
         title: String = "Untitled Note",
@@ -142,15 +145,27 @@ final class NoteDocument {
 
     var pages: [PageMeta] {
         get {
+            if let cachedPages, cachedPagesSourceJSON == pagesJSON {
+                return cachedPages
+            }
             guard let data = pagesJSON.data(using: .utf8),
                   let decoded = try? JSONDecoder().decode([PageMeta].self, from: data),
                   !decoded.isEmpty else {
-                return [PageMeta()]
+                let fallback = [PageMeta()]
+                cachedPages = fallback
+                cachedPagesSourceJSON = pagesJSON
+                return fallback
             }
+            cachedPages = decoded
+            cachedPagesSourceJSON = pagesJSON
             return decoded
         }
         set {
-            pagesJSON = NoteDocument.encodePages(newValue.isEmpty ? [PageMeta()] : newValue)
+            let normalized = newValue.isEmpty ? [PageMeta()] : newValue
+            let encoded = NoteDocument.encodePages(normalized)
+            pagesJSON = encoded
+            cachedPages = normalized
+            cachedPagesSourceJSON = encoded
         }
     }
 

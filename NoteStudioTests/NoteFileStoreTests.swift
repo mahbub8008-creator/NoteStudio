@@ -177,4 +177,34 @@ final class NoteFileStoreTests: XCTestCase {
         store.deletePageAssets(noteID: noteID, pageID: page2)
         XCTAssertTrue(store.loadBookmarks(for: noteID).isEmpty)
     }
+
+    func testNoteDocumentPagesCacheCoherenceAndThumbnailCache() throws {
+        let p1 = PageMeta(id: UUID(), rotation: 0)
+        let p2 = PageMeta(id: UUID(), rotation: 90)
+        let note = NoteDocument(title: "Big PDF", kind: .pdf, pages: [p1, p2])
+        XCTAssertEqual(note.pages.count, 2)
+        XCTAssertEqual(note.pages[1].rotation, 90)
+
+        let p3 = PageMeta(id: UUID(), rotation: 180)
+        note.pages = [p1, p2, p3]
+        XCTAssertEqual(note.pages.count, 3)
+        XCTAssertEqual(note.pages[2].id, p3.id)
+
+        // Direct JSON mutation invalidates the transient cache cleanly
+        let encodedP1 = try JSONEncoder().encode([p1])
+        note.pagesJSON = String(data: encodedP1, encoding: .utf8) ?? "[]"
+        XCTAssertEqual(note.pages.count, 1)
+        XCTAssertEqual(note.pages[0].id, p1.id)
+
+        // Store thumbnail cache round-trip and cleanup
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24))
+        let img = renderer.image { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        try store.saveThumbnail(img, noteID: note.id)
+        XCTAssertNotNil(store.loadThumbnail(noteID: note.id))
+        store.deleteNoteBundle(noteID: note.id)
+        XCTAssertNil(store.loadThumbnail(noteID: note.id))
+    }
 }

@@ -31,8 +31,18 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         pdfView.pageOverlayViewProvider = context.coordinator
         pdfView.isInMarkupMode = true
 
+        let spinner = UIActivityIndicatorView(style: .large)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.hidesWhenStopped = true
+        pdfView.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: pdfView.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: pdfView.centerYAnchor)
+        ])
+
         context.coordinator.pdfView = pdfView
-        loadDocument(into: pdfView, coordinator: context.coordinator)
+        context.coordinator.loadingIndicator = spinner
+        loadDocumentAsync(into: pdfView, coordinator: context.coordinator)
 
         NotificationCenter.default.addObserver(
             context.coordinator,
@@ -53,8 +63,11 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         context.coordinator.parent = self
         if context.coordinator.lastReloadToken != documentReloadToken {
             context.coordinator.lastReloadToken = documentReloadToken
+            for (_, container) in context.coordinator.overlayContainers {
+                session.unregisterCanvas(container.canvasContainer.canvasView, singlePageView: container.canvasContainer)
+            }
             context.coordinator.overlayContainers.removeAll()
-            loadDocument(into: pdfView, coordinator: context.coordinator)
+            loadDocumentAsync(into: pdfView, coordinator: context.coordinator)
         }
 
         if let doc = pdfView.document,
@@ -65,32 +78,70 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             pdfView.go(to: targetPage)
         }
 
-        context.coordinator.refreshAllContainers()
+        context.coordinator.refreshVisibleContainersIfNeeded()
     }
 
     static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
-        coordinator.savePDFAnnotationsToDisk()
+        coordinator.loadGeneration += 1
+        coordinator.formSaveWorkItem?.cancel()
+        coordinator.flushAllDirtyOverlayDrawings()
+        coordinator.savePDFAnnotationsToDiskIfDirty()
+        for (_, container) in coordinator.overlayContainers {
+            coordinator.parent.session.unregisterCanvas(
+                container.canvasContainer.canvasView,
+                singlePageView: container.canvasContainer
+            )
+        }
+        coordinator.overlayContainers.removeAll()
     }
 
-    private func loadDocument(into pdfView: PDFView, coordinator: Coordinator) {
+    private func loadDocumentAsync(into pdfView: PDFView, coordinator: Coordinator) {
+        coordinator.lastReloadToken = documentReloadToken
+        coordinator.loadGeneration += 1
+        let expectedGen = coordinator.loadGeneration
         let url = NoteFileStore.shared.sourcePDFURL(for: note.id)
-        if let doc = PDFDocument(url: url) {
-            pdfView.document = doc
-            if doc.pageCount > 0, let page = doc.page(at: min(currentPageIndex, doc.pageCount - 1)) {
-                pdfView.go(to: page)
+        let targetPageIndex = currentPageIndex
+
+        coordinator.loadingIndicator?.startAnimating()
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let doc = PDFDocument(url: url)
+            let box = PDFDocTransferBox(doc)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard coordinator.loadGeneration == expectedGen else { return }
+                    coordinator.loadingIndicator?.stopAnimating()
+                    guard let loadedDoc = box.document else { return }
+                    pdfView.document = loadedDoc
+                    if loadedDoc.pageCount > 0 {
+                        let clampedIdx = max(0, min(targetPageIndex, loadedDoc.pageCount - 1))
+                        if let page = loadedDoc.page(at: clampedIdx) {
+                            coordinator.lastNavigatedPageIndex = clampedIdx
+                            pdfView.go(to: page)
+                        }
+                    }
+                }
             }
         }
-        coordinator.lastReloadToken = documentReloadToken
     }
 
     // NOTE: Coordinator intentionally omits @MainActor class annotation for Objective-C protocol witness compatibility.
     final class Coordinator: NSObject, PDFPageOverlayViewProvider {
         var parent: PDFAnnotatedCanvasView
         weak var pdfView: PDFView?
+        weak var loadingIndicator: UIActivityIndicatorView?
         var lastReloadToken: Int = -1
         var lastNavigatedPageIndex: Int = 0
+        var loadGeneration: Int = 0
+        var hasDirtyPDFFormAnnotations = false
+        var formSaveWorkItem: DispatchWorkItem?
         var overlayContainers: [UUID: PDFPageOverlayContainer] = [:]
+
+        private var lastConfiguredToolMode: EditorToolMode?
+        private var lastConfiguredTapeColor: String?
+        private var lastConfiguredTapePattern: TapePattern?
+        private var lastConfiguredOverlays: [UUID: PageOverlaysPayload] = [:]
 
         init(parent: PDFAnnotatedCanvasView) {
             self.parent = parent
@@ -119,18 +170,27 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         func pdfView(_ pdfView: PDFView, willEndDisplayingOverlayView overlayView: UIView, for page: PDFPage) {
             MainActor.assumeIsolated {
                 if let container = overlayView as? PDFPageOverlayContainer {
-                    try? NoteFileStore.shared.saveDrawing(
-                        container.canvasContainer.canvasView.drawing,
-                        noteID: parent.note.id,
-                        pageID: container.pageID
+                    if container.canvasContainer.hasUnsavedDrawingChanges {
+                        try? NoteFileStore.shared.saveDrawing(
+                            container.canvasContainer.canvasView.drawing,
+                            noteID: parent.note.id,
+                            pageID: container.pageID
+                        )
+                    }
+                    if container.canvasContainer.hasUnsavedHighlightChanges {
+                        try? NoteFileStore.shared.saveHighlights(
+                            container.canvasContainer.highlightStrokes,
+                            noteID: parent.note.id,
+                            pageID: container.pageID
+                        )
+                    }
+                    container.canvasContainer.markSaved()
+                    parent.session.unregisterCanvas(
+                        container.canvasContainer.canvasView,
+                        singlePageView: container.canvasContainer
                     )
-                    try? NoteFileStore.shared.saveHighlights(
-                        container.canvasContainer.highlightStrokes,
-                        noteID: parent.note.id,
-                        pageID: container.pageID
-                    )
+                    overlayContainers.removeValue(forKey: container.pageID)
                 }
-                savePDFAnnotationsToDisk()
             }
         }
 
@@ -189,15 +249,50 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         }
 
         @MainActor
-        func refreshAllContainers() {
+        func refreshVisibleContainersIfNeeded() {
+            let needsRefresh =
+                lastConfiguredToolMode != parent.toolMode ||
+                lastConfiguredTapeColor != parent.tapeColorHex ||
+                lastConfiguredTapePattern != parent.tapePattern ||
+                lastConfiguredOverlays != parent.overlaysByPage
+
+            guard needsRefresh else { return }
+
+            lastConfiguredToolMode = parent.toolMode
+            lastConfiguredTapeColor = parent.tapeColorHex
+            lastConfiguredTapePattern = parent.tapePattern
+            lastConfiguredOverlays = parent.overlaysByPage
+
             for (pageID, container) in overlayContainers {
                 configureContainer(container, pageID: pageID)
             }
         }
 
         @MainActor
-        func savePDFAnnotationsToDisk() {
-            guard let doc = pdfView?.document else { return }
+        func flushAllDirtyOverlayDrawings() {
+            for (_, container) in overlayContainers {
+                if container.canvasContainer.hasUnsavedDrawingChanges {
+                    try? NoteFileStore.shared.saveDrawing(
+                        container.canvasContainer.canvasView.drawing,
+                        noteID: parent.note.id,
+                        pageID: container.pageID
+                    )
+                }
+                if container.canvasContainer.hasUnsavedHighlightChanges {
+                    try? NoteFileStore.shared.saveHighlights(
+                        container.canvasContainer.highlightStrokes,
+                        noteID: parent.note.id,
+                        pageID: container.pageID
+                    )
+                }
+                container.canvasContainer.markSaved()
+            }
+        }
+
+        @MainActor
+        func savePDFAnnotationsToDiskIfDirty() {
+            guard hasDirtyPDFFormAnnotations, let doc = pdfView?.document else { return }
+            hasDirtyPDFFormAnnotations = false
             let url = NoteFileStore.shared.sourcePDFURL(for: parent.note.id)
             doc.write(to: url)
         }
@@ -217,9 +312,24 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
 
         @objc func handleAnnotationHit(_ notification: Notification) {
             MainActor.assumeIsolated {
-                savePDFAnnotationsToDisk()
+                hasDirtyPDFFormAnnotations = true
+                formSaveWorkItem?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.savePDFAnnotationsToDiskIfDirty()
+                    }
+                }
+                formSaveWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
             }
         }
+    }
+}
+
+private final class PDFDocTransferBox: @unchecked Sendable {
+    let document: PDFDocument?
+    init(_ document: PDFDocument?) {
+        self.document = document
     }
 }
 
@@ -234,6 +344,10 @@ final class PDFPageOverlayContainer: UIView {
 
     private var overlayFrames: [CGRect] = []
     private var hostingController: UIHostingController<OverlayCanvasLayer>?
+    private var lastPayload: PageOverlaysPayload?
+    private var lastToolMode: EditorToolMode?
+    private var lastTapeColorHex: String?
+    private var lastTapePattern: TapePattern?
 
     init(pageID: UUID, pageSize: CGSize) {
         self.pageID = pageID
@@ -263,6 +377,30 @@ final class PDFPageOverlayContainer: UIView {
     ) {
         self.toolMode = toolMode
         self.overlayFrames = collectFrames(from: payload)
+
+        // Lazily instantiate SwiftUI OverlayCanvasLayer only when overlays exist or non-draw mode needs it.
+        if payload.isEmpty && toolMode == .draw && hostingController == nil {
+            lastPayload = payload
+            lastToolMode = toolMode
+            lastTapeColorHex = tapeColorHex
+            lastTapePattern = tapePattern
+            updateInteractionRouting()
+            return
+        }
+
+        if hostingController != nil,
+           lastPayload == payload,
+           lastToolMode == toolMode,
+           lastTapeColorHex == tapeColorHex,
+           lastTapePattern == tapePattern {
+            updateInteractionRouting()
+            return
+        }
+
+        lastPayload = payload
+        lastToolMode = toolMode
+        lastTapeColorHex = tapeColorHex
+        lastTapePattern = tapePattern
 
         let binding = Binding<PageOverlaysPayload>(
             get: { payload },
@@ -304,7 +442,6 @@ final class PDFPageOverlayContainer: UIView {
         case .text, .tape:
             return hostingController?.view.hitTest(convert(point, to: hostingController?.view ?? self), with: event)
         case .formAndSelect:
-            // Only intercept taps targeting our custom overlays; pass empty areas to PDFView for forms & text selection.
             let hitOverlay = overlayFrames.contains { $0.insetBy(dx: -14, dy: -14).contains(point) }
             if hitOverlay, let hostView = hostingController?.view {
                 return hostView.hitTest(convert(point, to: hostView), with: event)

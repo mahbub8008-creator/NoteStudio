@@ -56,6 +56,14 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         highlightState.strokes
     }
 
+    private(set) var hasUnsavedDrawingChanges: Bool = false
+    private(set) var hasUnsavedHighlightChanges: Bool = false
+
+    func markSaved() {
+        hasUnsavedDrawingChanges = false
+        hasUnsavedHighlightChanges = false
+    }
+
     private enum LastDrawnKind {
         case none
         case ink
@@ -205,15 +213,25 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     }
 
     func applyDrawing(_ drawing: PKDrawing) {
+        applyDrawingInternal(drawing, markDirty: false)
+    }
+
+    private func applyDrawingInternal(_ drawing: PKDrawing, markDirty: Bool) {
         isProgrammaticUpdate = true
         defer { isProgrammaticUpdate = false }
         canvasView.drawing = drawing
         lastSubmittedStrokeCount = drawing.strokes.count
+        if !markDirty {
+            hasUnsavedDrawingChanges = false
+        } else {
+            hasUnsavedDrawingChanges = true
+        }
     }
 
     func applyHighlights(_ strokes: [HighlightStroke]) {
         highlightState.strokes = strokes
         highlightState.activeStroke = nil
+        hasUnsavedHighlightChanges = false
     }
 
     func applyTemplate(_ template: PaperTemplate, theme: PaperTheme) {
@@ -331,6 +349,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         highlightState.strokes = strokes
         highlightState.activeStroke = nil
         if notify {
+            hasUnsavedHighlightChanges = true
             onHighlightsChanged?(strokes)
         }
     }
@@ -361,7 +380,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         counterpartHighlights: [HighlightStroke],
         actionName: String
     ) {
-        applyDrawing(drawing)
+        applyDrawingInternal(drawing, markDirty: true)
         applyHighlightsState(highlights, notify: true)
         onDrawingChanged?(drawing)
         clearBoxSelection()
@@ -408,6 +427,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         defer { isProgrammaticUpdate = false }
         canvasView.drawing = PKDrawing(strokes: strokes)
         lastSubmittedStrokeCount = strokes.count
+        hasUnsavedDrawingChanges = true
         onDrawingChanged?(canvasView.drawing)
         return true
     }
@@ -582,7 +602,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
                 highlightIndices: self.selectedHighlightIndices,
                 delta: delta
             )
-            self.applyDrawing(result.0)
+            self.applyDrawingInternal(result.0, markDirty: true)
             self.applyHighlightsState(result.1, notify: false)
             return self.currentSelectionBounds()
         }
@@ -598,7 +618,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
                 scaleX: sx,
                 scaleY: sy
             )
-            self.applyDrawing(result.0)
+            self.applyDrawingInternal(result.0, markDirty: true)
             self.applyHighlightsState(result.1, notify: false)
             return self.currentSelectionBounds()
         }
@@ -609,6 +629,8 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             let newDrawing = self.canvasView.drawing
             let newHighlights = self.highlightState.strokes
             guard snapshot.0.dataRepresentation() != newDrawing.dataRepresentation() || snapshot.1 != newHighlights else { return }
+            self.hasUnsavedDrawingChanges = true
+            self.hasUnsavedHighlightChanges = true
             self.registerCombinedUndo(
                 oldDrawing: snapshot.0,
                 oldHighlights: snapshot.1,
@@ -631,7 +653,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
                 highlightIndices: self.selectedHighlightIndices,
                 colorHex: hex
             )
-            self.applyDrawing(result.0)
+            self.applyDrawingInternal(result.0, markDirty: true)
             self.applyHighlightsState(result.1, notify: true)
             self.onDrawingChanged?(result.0)
             self.registerCombinedUndo(
@@ -655,7 +677,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             )
             self.selectedInkIndices = result.newInkIndices
             self.selectedHighlightIndices = result.newHighlightIndices
-            self.applyDrawing(result.drawing)
+            self.applyDrawingInternal(result.drawing, markDirty: true)
             self.applyHighlightsState(result.highlights, notify: true)
             self.onDrawingChanged?(result.drawing)
             self.registerCombinedUndo(
@@ -680,7 +702,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             )
             self.selectedInkIndices.removeAll()
             self.selectedHighlightIndices.removeAll()
-            self.applyDrawing(result.0)
+            self.applyDrawingInternal(result.0, markDirty: true)
             self.applyHighlightsState(result.1, notify: true)
             self.onDrawingChanged?(result.0)
             self.registerCombinedUndo(
@@ -769,6 +791,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         }
 
         lastSubmittedStrokeCount = canvasView.drawing.strokes.count
+        hasUnsavedDrawingChanges = true
         onDrawingChanged?(canvasView.drawing)
 
         if let lastBounds = canvasView.drawing.strokes.last?.renderBounds {

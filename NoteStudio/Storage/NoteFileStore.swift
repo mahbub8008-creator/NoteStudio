@@ -63,6 +63,11 @@ final class NoteFileStore {
 
     let rootURL: URL
     private let fm = FileManager.default
+    private let thumbnailCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 120
+        return c
+    }()
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -139,7 +144,8 @@ final class NoteFileStore {
 
     func loadDrawing(noteID: UUID, pageID: UUID) -> PKDrawing {
         let url = drawingURL(noteID: noteID, pageID: pageID)
-        guard let data = try? Data(contentsOf: url),
+        guard fm.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
               let drawing = try? PKDrawing(data: data) else {
             return PKDrawing()
         }
@@ -149,6 +155,12 @@ final class NoteFileStore {
     func saveDrawing(_ drawing: PKDrawing, noteID: UUID, pageID: UUID) throws {
         try ensureNoteDirectories(for: noteID)
         let url = drawingURL(noteID: noteID, pageID: pageID)
+        if drawing.strokes.isEmpty {
+            if fm.fileExists(atPath: url.path) {
+                try? fm.removeItem(at: url)
+            }
+            return
+        }
         try drawing.dataRepresentation().write(to: url, options: .atomic)
     }
 
@@ -156,7 +168,8 @@ final class NoteFileStore {
 
     func loadHighlights(noteID: UUID, pageID: UUID) -> [HighlightStroke] {
         let url = highlightsURL(noteID: noteID, pageID: pageID)
-        guard let data = try? Data(contentsOf: url),
+        guard fm.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
               let strokes = try? decoder.decode([HighlightStroke].self, from: data) else {
             return []
         }
@@ -180,7 +193,8 @@ final class NoteFileStore {
 
     func loadOverlays(noteID: UUID, pageID: UUID) -> PageOverlaysPayload {
         let url = overlaysURL(noteID: noteID, pageID: pageID)
-        guard let data = try? Data(contentsOf: url),
+        guard fm.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
               let payload = try? decoder.decode(PageOverlaysPayload.self, from: data) else {
             return PageOverlaysPayload()
         }
@@ -198,7 +212,8 @@ final class NoteFileStore {
 
     func loadBookmarks(for noteID: UUID) -> [PageBookmark] {
         let url = bookmarksURL(for: noteID)
-        guard let data = try? Data(contentsOf: url),
+        guard fm.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
               let bookmarks = try? decoder.decode([PageBookmark].self, from: data) else {
             return []
         }
@@ -274,15 +289,23 @@ final class NoteFileStore {
 
     func saveThumbnail(_ image: UIImage, noteID: UUID) throws {
         try ensureNoteDirectories(for: noteID)
+        thumbnailCache.setObject(image, forKey: noteID.uuidString as NSString)
         if let data = image.pngData() {
             try data.write(to: thumbnailURL(for: noteID), options: .atomic)
         }
     }
 
     func loadThumbnail(noteID: UUID) -> UIImage? {
+        let key = noteID.uuidString as NSString
+        if let cached = thumbnailCache.object(forKey: key) {
+            return cached
+        }
         let url = thumbnailURL(for: noteID)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return UIImage(data: data)
+        guard fm.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let img = UIImage(data: data) else { return nil }
+        thumbnailCache.setObject(img, forKey: key)
+        return img
     }
 
     // MARK: - Page & Note Cleanup / Duplication
@@ -337,6 +360,7 @@ final class NoteFileStore {
     }
 
     func deleteNoteBundle(noteID: UUID) {
+        thumbnailCache.removeObject(forKey: noteID.uuidString as NSString)
         let dir = noteDirectory(for: noteID)
         if fm.fileExists(atPath: dir.path) {
             try? fm.removeItem(at: dir)

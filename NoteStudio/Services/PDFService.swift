@@ -53,10 +53,7 @@ enum PDFService {
         }
         try FileManager.default.copyItem(at: externalURL, to: destPDF)
 
-        let pages = (0..<doc.pageCount).map { idx in
-            let rot = doc.page(at: idx)?.rotation ?? 0
-            return PageMeta(id: UUID(), rotation: rot)
-        }
+        let pages = (0..<doc.pageCount).map { _ in PageMeta(id: UUID(), rotation: 0) }
         let fallbackTitle = externalURL.deletingPathExtension().lastPathComponent
         let cleanTitle = (title ?? fallbackTitle).trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -67,12 +64,63 @@ enum PDFService {
             template: .blank,
             theme: .white,
             pages: pages,
-            cachedPlainText: extractPlainText(from: doc),
+            cachedPlainText: extractPlainText(from: doc, maxPages: 20),
             subject: subject
         )
         context.insert(note)
         try context.save()
-        refreshThumbnail(for: note, store: store)
+        saveFirstPageThumbnail(from: doc, noteID: noteID, store: store)
+        return note
+    }
+
+    @MainActor
+    static func importPDFAsync(
+        from externalURL: URL,
+        title: String? = nil,
+        subject: SubjectFolder? = nil,
+        store: NoteFileStore = .shared,
+        context: ModelContext
+    ) async throws -> NoteDocument {
+        let noteID = UUID()
+        let fallbackTitle = externalURL.deletingPathExtension().lastPathComponent
+        let cleanTitle = (title ?? fallbackTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+        let storeBox = SendableBox(store)
+
+        let importedPayload: (pageCount: Int, previewText: String) = try await Task.detached(priority: .userInitiated) {
+            let accessed = externalURL.startAccessingSecurityScopedResource()
+            defer { if accessed { externalURL.stopAccessingSecurityScopedResource() } }
+
+            let fileStore = storeBox.value
+            try fileStore.ensureNoteDirectories(for: noteID)
+            let destPDF = fileStore.sourcePDFURL(for: noteID)
+            if FileManager.default.fileExists(atPath: destPDF.path) {
+                try FileManager.default.removeItem(at: destPDF)
+            }
+            try FileManager.default.copyItem(at: externalURL, to: destPDF)
+
+            guard let doc = PDFDocument(url: destPDF), doc.pageCount > 0 else {
+                fileStore.deleteNoteBundle(noteID: noteID)
+                throw PDFServiceError.unreadablePDF
+            }
+
+            let text = extractPlainText(from: doc, maxPages: 20)
+            saveFirstPageThumbnail(from: doc, noteID: noteID, store: fileStore)
+            return (doc.pageCount, text)
+        }.value
+
+        let pages = (0..<importedPayload.pageCount).map { _ in PageMeta(id: UUID(), rotation: 0) }
+        let note = NoteDocument(
+            id: noteID,
+            title: cleanTitle.isEmpty ? "Imported PDF" : cleanTitle,
+            kind: .pdf,
+            template: .blank,
+            theme: .white,
+            pages: pages,
+            cachedPlainText: importedPayload.previewText,
+            subject: subject
+        )
+        context.insert(note)
+        try context.save()
         return note
     }
 
@@ -303,70 +351,72 @@ enum PDFService {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: defaultPageSize))
         let data = renderer.pdfData { ctx in
             for (idx, pageMeta) in pages.enumerated() {
-                let drawing = store.loadDrawing(noteID: note.id, pageID: pageMeta.id)
-                let highlights = store.loadHighlights(noteID: note.id, pageID: pageMeta.id)
-                let overlays = store.loadOverlays(noteID: note.id, pageID: pageMeta.id)
+                autoreleasepool {
+                    let drawing = store.loadDrawing(noteID: note.id, pageID: pageMeta.id)
+                    let highlights = store.loadHighlights(noteID: note.id, pageID: pageMeta.id)
+                    let overlays = store.loadOverlays(noteID: note.id, pageID: pageMeta.id)
 
-                let baseRect: CGRect
-                if note.kind == .whiteboard {
-                    let wbSize = overlays.whiteboardSize ?? CGSize(width: 2400, height: 1800)
-                    baseRect = CGRect(origin: .zero, size: wbSize)
-                } else if let pdfPage = pdfDoc?.page(at: idx) {
-                    let sz = pdfPage.bounds(for: .mediaBox).size
-                    baseRect = CGRect(origin: .zero, size: sz)
-                } else if pageMeta.rotation == 90 || pageMeta.rotation == 270 {
-                    baseRect = CGRect(x: 0, y: 0, width: defaultPageSize.height, height: defaultPageSize.width)
-                } else {
-                    baseRect = CGRect(origin: .zero, size: defaultPageSize)
-                }
-
-                ctx.beginPage(withBounds: baseRect, pageInfo: [:])
-                let cg = ctx.cgContext
-
-                if let pdfPage = pdfDoc?.page(at: idx) {
-                    cg.saveGState()
-                    cg.translateBy(x: 0, y: baseRect.height)
-                    cg.scaleBy(x: 1, y: -1)
-                    pdfPage.draw(with: .mediaBox, to: cg)
-                    cg.restoreGState()
-                } else {
-                    let template = pageMeta.templateOverride ?? note.template
-                    PaperTemplateRenderer.draw(template: template, theme: note.theme, in: baseRect, context: cg)
-                }
-
-                // Draw Notability-style highlights behind ink so pen stays crisp and PDF text stays legible
-                if !highlights.isEmpty {
-                    let isDarkPaper = (note.kind != .pdf && note.theme.isDark)
-                    drawHighlights(highlights, in: cg, isDarkPaper: isDarkPaper)
-                }
-
-                // Draw PencilKit ink
-                if !drawing.strokes.isEmpty {
-                    let inkImage = drawing.image(from: baseRect, scale: 2.0)
-                    inkImage.draw(in: baseRect)
-                }
-
-                // Draw overlays in order: Images -> Stickers -> StickyNotes -> TextBoxes -> Tape
-                for imgOverlay in overlays.images {
-                    if let uiImage = store.loadImage(noteID: note.id, fileName: imgOverlay.mediaFileName) {
-                        drawRotatedImage(uiImage, in: imgOverlay.frame.cgRect, degrees: imgOverlay.rotationDegrees, context: cg)
+                    let baseRect: CGRect
+                    if note.kind == .whiteboard {
+                        let wbSize = overlays.whiteboardSize ?? CGSize(width: 2400, height: 1800)
+                        baseRect = CGRect(origin: .zero, size: wbSize)
+                    } else if let pdfPage = pdfDoc?.page(at: idx) {
+                        let sz = pdfPage.bounds(for: .mediaBox).size
+                        baseRect = CGRect(origin: .zero, size: sz)
+                    } else if pageMeta.rotation == 90 || pageMeta.rotation == 270 {
+                        baseRect = CGRect(x: 0, y: 0, width: defaultPageSize.height, height: defaultPageSize.width)
+                    } else {
+                        baseRect = CGRect(origin: .zero, size: defaultPageSize)
                     }
-                }
 
-                for sticker in overlays.stickers {
-                    drawSticker(sticker, noteID: note.id, store: store, context: cg)
-                }
+                    ctx.beginPage(withBounds: baseRect, pageInfo: [:])
+                    let cg = ctx.cgContext
 
-                for sticky in overlays.stickyNotes {
-                    drawStickyNote(sticky, context: cg)
-                }
+                    if let pdfPage = pdfDoc?.page(at: idx) {
+                        cg.saveGState()
+                        cg.translateBy(x: 0, y: baseRect.height)
+                        cg.scaleBy(x: 1, y: -1)
+                        pdfPage.draw(with: .mediaBox, to: cg)
+                        cg.restoreGState()
+                    } else {
+                        let template = pageMeta.templateOverride ?? note.template
+                        PaperTemplateRenderer.draw(template: template, theme: note.theme, in: baseRect, context: cg)
+                    }
 
-                for box in overlays.textBoxes {
-                    drawTextBox(box)
-                }
+                    // Draw Notability-style highlights behind ink so pen stays crisp and PDF text stays legible
+                    if !highlights.isEmpty {
+                        let isDarkPaper = (note.kind != .pdf && note.theme.isDark)
+                        drawHighlights(highlights, in: cg, isDarkPaper: isDarkPaper)
+                    }
 
-                for tape in overlays.tapeStrips where !(revealAllTape || tape.isRevealed) {
-                    drawTapeStrip(tape, context: cg)
+                    // Draw PencilKit ink
+                    if !drawing.strokes.isEmpty {
+                        let inkImage = drawing.image(from: baseRect, scale: 2.0)
+                        inkImage.draw(in: baseRect)
+                    }
+
+                    // Draw overlays in order: Images -> Stickers -> StickyNotes -> TextBoxes -> Tape
+                    for imgOverlay in overlays.images {
+                        if let uiImage = store.loadImage(noteID: note.id, fileName: imgOverlay.mediaFileName) {
+                            drawRotatedImage(uiImage, in: imgOverlay.frame.cgRect, degrees: imgOverlay.rotationDegrees, context: cg)
+                        }
+                    }
+
+                    for sticker in overlays.stickers {
+                        drawSticker(sticker, noteID: note.id, store: store, context: cg)
+                    }
+
+                    for sticky in overlays.stickyNotes {
+                        drawStickyNote(sticky, context: cg)
+                    }
+
+                    for box in overlays.textBoxes {
+                        drawTextBox(box)
+                    }
+
+                    for tape in overlays.tapeStrips where !(revealAllTape || tape.isRevealed) {
+                        drawTapeStrip(tape, context: cg)
+                    }
                 }
             }
         }
@@ -376,8 +426,62 @@ enum PDFService {
     // MARK: - Thumbnails & Indexing
 
     @MainActor
+    static func refreshThumbnailAsync(for note: NoteDocument, store: NoteFileStore = .shared) {
+        guard let firstPage = note.pages.first else { return }
+        let noteID = note.id
+        let kind = note.kind
+        let template = firstPage.templateOverride ?? note.template
+        let theme = note.theme
+        let firstPageID = firstPage.id
+        let storeBox = SendableBox(store)
+
+        DispatchQueue.global(qos: .utility).async {
+            renderAndSaveThumbnail(
+                noteID: noteID,
+                kind: kind,
+                template: template,
+                theme: theme,
+                firstPageID: firstPageID,
+                store: storeBox.value
+            )
+        }
+    }
+
+    @MainActor
     static func refreshThumbnail(for note: NoteDocument, store: NoteFileStore = .shared) {
         guard let firstPage = note.pages.first else { return }
+        renderAndSaveThumbnail(
+            noteID: note.id,
+            kind: note.kind,
+            template: firstPage.templateOverride ?? note.template,
+            theme: note.theme,
+            firstPageID: firstPage.id,
+            store: store
+        )
+    }
+
+    private static func saveFirstPageThumbnail(from doc: PDFDocument, noteID: UUID, store: NoteFileStore) {
+        guard let page = doc.page(at: 0) else { return }
+        let thumbSize = CGSize(width: 240, height: 310)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: thumbSize, format: format)
+        let image = renderer.image { _ in
+            let rect = CGRect(origin: .zero, size: thumbSize)
+            let pageThumb = page.thumbnail(of: thumbSize, for: .mediaBox)
+            pageThumb.draw(in: rect)
+        }
+        try? store.saveThumbnail(image, noteID: noteID)
+    }
+
+    private static func renderAndSaveThumbnail(
+        noteID: UUID,
+        kind: NoteKind,
+        template: PaperTemplate,
+        theme: PaperTheme,
+        firstPageID: UUID,
+        store: NoteFileStore
+    ) {
         let thumbSize = CGSize(width: 240, height: 310)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
@@ -386,44 +490,44 @@ enum PDFService {
         let image = renderer.image { ctx in
             let cg = ctx.cgContext
             let rect = CGRect(origin: .zero, size: thumbSize)
-            if note.kind == .pdf,
-               let doc = PDFDocument(url: store.sourcePDFURL(for: note.id)),
+            if kind == .pdf,
+               let doc = PDFDocument(url: store.sourcePDFURL(for: noteID)),
                let page = doc.page(at: 0) {
                 let pageThumb = page.thumbnail(of: thumbSize, for: .mediaBox)
                 pageThumb.draw(in: rect)
             } else {
                 PaperTemplateRenderer.draw(
-                    template: firstPage.templateOverride ?? note.template,
-                    theme: note.theme,
+                    template: template,
+                    theme: theme,
                     in: rect,
                     context: cg
                 )
             }
 
-            let sourceSize = note.kind == .whiteboard ? CGSize(width: 2000, height: 2000) : defaultPageSize
-            let highlights = store.loadHighlights(noteID: note.id, pageID: firstPage.id)
+            let sourceSize = kind == .whiteboard ? CGSize(width: 2000, height: 2000) : defaultPageSize
+            let highlights = store.loadHighlights(noteID: noteID, pageID: firstPageID)
             if !highlights.isEmpty {
                 cg.saveGState()
                 let scaleX = thumbSize.width / max(1, sourceSize.width)
                 let scaleY = thumbSize.height / max(1, sourceSize.height)
                 cg.scaleBy(x: scaleX, y: scaleY)
-                let isDarkPaper = (note.kind != .pdf && note.theme.isDark)
+                let isDarkPaper = (kind != .pdf && theme.isDark)
                 drawHighlights(highlights, in: cg, isDarkPaper: isDarkPaper)
                 cg.restoreGState()
             }
 
-            let drawing = store.loadDrawing(noteID: note.id, pageID: firstPage.id)
+            let drawing = store.loadDrawing(noteID: noteID, pageID: firstPageID)
             if !drawing.strokes.isEmpty {
                 let ink = drawing.image(from: CGRect(origin: .zero, size: sourceSize), scale: 1.0)
                 ink.draw(in: rect)
             }
         }
-        try? store.saveThumbnail(image, noteID: note.id)
+        try? store.saveThumbnail(image, noteID: noteID)
     }
 
-    static func extractPlainText(from doc: PDFDocument) -> String {
+    static func extractPlainText(from doc: PDFDocument, maxPages: Int = 20) -> String {
         var chunks: [String] = []
-        let limit = min(doc.pageCount, 120)
+        let limit = min(doc.pageCount, max(1, maxPages))
         for i in 0..<limit {
             if let text = doc.page(at: i)?.string, !text.isEmpty {
                 chunks.append(text)
@@ -697,5 +801,12 @@ enum PDFService {
             }
         }
         context.restoreGState()
+    }
+}
+
+private final class SendableBox<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) {
+        self.value = value
     }
 }
