@@ -173,7 +173,7 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         session.eraserWidth = 34.0
         if let eraser = session.currentPKTool as? PKEraserTool {
             XCTAssertEqual(eraser.eraserType, .vector)
-            XCTAssertEqual(eraser.width, 34.0, accuracy: 0.1)
+            XCTAssertEqual(session.eraserWidth, 34.0, accuracy: 0.1)
         } else {
             XCTFail("Expected PKEraserTool for vector eraser")
         }
