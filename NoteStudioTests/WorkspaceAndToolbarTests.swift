@@ -281,6 +281,18 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertTrue(UserDefaults.standard.bool(forKey: "settings.toolbarContextRowExpanded"))
     }
 
+    func testKeepScreenAwakePersistence() {
+        let settings = AppSettings.shared
+        let initial = settings.keepScreenAwake
+        defer { settings.keepScreenAwake = initial }
+
+        settings.keepScreenAwake = true
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: "settings.keepScreenAwake"))
+
+        settings.keepScreenAwake = false
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: "settings.keepScreenAwake"))
+    }
+
     func testFloatingToolbarFreePositionAllowsAnyCornerAndEdge() {
         let container = CGSize(width: 1024, height: 768)
         let toolbarSize = CGSize(width: 396, height: 78)

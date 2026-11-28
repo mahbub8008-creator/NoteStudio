@@ -1,8 +1,10 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 @main
 struct NoteStudioApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var settings = AppSettings.shared
 
     let sharedModelContainer: ModelContainer = {
@@ -26,9 +28,24 @@ struct NoteStudioApp: App {
                 .environment(settings)
                 .onAppear {
                     seedInitialLibraryIfNeeded()
+                    syncIdleTimer()
+                }
+                .onChange(of: settings.keepScreenAwake) { _, _ in
+                    syncIdleTimer()
+                }
+                .onChange(of: scenePhase) { _, _ in
+                    syncIdleTimer()
                 }
         }
         .modelContainer(sharedModelContainer)
+    }
+
+    @MainActor
+    private func syncIdleTimer() {
+        let hasForegroundScene = UIApplication.shared.connectedScenes.contains {
+            $0.activationState == .foregroundActive
+        }
+        UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && (hasForegroundScene || scenePhase == .active)
     }
 
     @MainActor

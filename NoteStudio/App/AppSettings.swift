@@ -95,6 +95,10 @@ final class AppSettings {
         didSet { defaults.set(toolbarContextRowExpanded, forKey: Keys.toolbarContextRowExpanded) }
     }
 
+    var keepScreenAwake: Bool {
+        didSet { defaults.set(keepScreenAwake, forKey: Keys.keepScreenAwake) }
+    }
+
     private enum Keys {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
@@ -118,6 +122,7 @@ final class AppSettings {
         static let laserTrailDuration = "settings.laserTrailDuration"
         static let customToolColors = "settings.customToolColors"
         static let toolbarContextRowExpanded = "settings.toolbarContextRowExpanded"
+        static let keepScreenAwake = "settings.keepScreenAwake"
     }
 
     init() {
@@ -224,5 +229,7 @@ final class AppSettings {
         } else {
             self.toolbarContextRowExpanded = defaults.bool(forKey: Keys.toolbarContextRowExpanded)
         }
+
+        self.keepScreenAwake = defaults.bool(forKey: Keys.keepScreenAwake)
     }
 }

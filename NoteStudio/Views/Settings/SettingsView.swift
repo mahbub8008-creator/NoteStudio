@@ -29,6 +29,13 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Display") {
+                    Toggle("Keep iPad Awake", isOn: $bindableSettings.keepScreenAwake)
+                    Text("Prevents the screen from auto-locking while NoteStudio is open.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("Apple Pencil & Ink") {
                     Toggle("Draw with Apple Pencil Only", isOn: $bindableSettings.pencilOnlyDrawing)
                     Toggle("Double-Tap Toggles Eraser", isOn: $bindableSettings.doubleTapTogglesEraser)
