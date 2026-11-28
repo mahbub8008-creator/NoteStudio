@@ -76,4 +76,114 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertTrue(workspace.openNoteIDs.isEmpty)
         XCTAssertFalse(workspace.isPresented)
     }
+
+    func testLassoModeLaserPointerAndHighlighterConfig() {
+        let session = EditorSessionController()
+        session.selectCanvasTool(.lasso)
+        session.lassoMode = .box
+        XCTAssertEqual(session.activeCanvasTool, .lasso)
+        XCTAssertEqual(session.lassoMode, .box)
+
+        session.lassoMode = .freeform
+        XCTAssertTrue(session.currentPKTool is PKLassoTool)
+
+        session.selectCanvasTool(.laser)
+        session.laserStyle = .dot
+        XCTAssertEqual(session.activeCanvasTool, .laser)
+        XCTAssertEqual(session.laserStyle, .dot)
+
+        session.selectCanvasTool(.highlighter)
+        session.highlighterTipStyle = .flat
+        session.highlighterStraightLineMode = true
+        XCTAssertEqual(session.highlighterTipStyle, .flat)
+        XCTAssertTrue(session.highlighterStraightLineMode)
+    }
+
+    func testFloatingToolbarLayoutEngineSnapAndClamping() {
+        let container = CGSize(width: 1024, height: 768)
+
+        let topDrop = FloatingToolbarLayoutEngine.resolveDrop(center: CGPoint(x: 512, y: 30), containerSize: container)
+        XCTAssertEqual(topDrop.dock, .top)
+
+        let bottomDrop = FloatingToolbarLayoutEngine.resolveDrop(center: CGPoint(x: 512, y: 740), containerSize: container)
+        XCTAssertEqual(bottomDrop.dock, .bottom)
+
+        let leftDrop = FloatingToolbarLayoutEngine.resolveDrop(center: CGPoint(x: 32, y: 384), containerSize: container)
+        XCTAssertEqual(leftDrop.dock, .left)
+
+        let rightDrop = FloatingToolbarLayoutEngine.resolveDrop(center: CGPoint(x: 990, y: 384), containerSize: container)
+        XCTAssertEqual(rightDrop.dock, .right)
+
+        let centerDrop = FloatingToolbarLayoutEngine.resolveDrop(center: CGPoint(x: 512, y: 384), containerSize: container)
+        XCTAssertEqual(centerDrop.dock, .floating)
+
+        let clamped = FloatingToolbarLayoutEngine.clampedCenter(
+            for: .floating,
+            normalizedPoint: CGPoint(x: 0.99, y: 0.99),
+            toolbarSize: CGSize(width: 400, height: 50),
+            containerSize: container
+        )
+        XCTAssertLessThanOrEqual(clamped.x, container.width - 214)
+        XCTAssertLessThanOrEqual(clamped.y, container.height - 39)
+    }
+
+    func testBoxLassoSelectionEngineSelectTranslateScaleRecolorDuplicateDelete() {
+        let ink = PKInk(.pen, color: .black)
+        let pts = [
+            PKStrokePoint(location: CGPoint(x: 50, y: 50), timeOffset: 0, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2),
+            PKStrokePoint(location: CGPoint(x: 110, y: 110), timeOffset: 0.1, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        ]
+        let stroke = PKStroke(ink: ink, path: PKStrokePath(controlPoints: pts, creationDate: Date()))
+        let drawing = PKDrawing(strokes: [stroke])
+
+        let highlight = HighlightStroke(
+            points: [HighlightPoint(x: 60, y: 80), HighlightPoint(x: 120, y: 80)],
+            colorHex: "#FFE600",
+            width: 20,
+            opacity: 0.42
+        )
+
+        let marquee = CGRect(x: 40, y: 40, width: 100, height: 100)
+        let inkSel = BoxLassoSelectionEngine.selectInkStrokeIndices(in: drawing, marqueeRect: marquee)
+        let hlSel = BoxLassoSelectionEngine.selectHighlightIndices(in: [highlight], marqueeRect: marquee)
+        XCTAssertEqual(inkSel, IndexSet(integer: 0))
+        XCTAssertEqual(hlSel, IndexSet(integer: 0))
+
+        let translated = BoxLassoSelectionEngine.translateSelection(
+            drawing: drawing,
+            inkIndices: inkSel,
+            highlights: [highlight],
+            highlightIndices: hlSel,
+            delta: CGSize(width: 30, height: 20)
+        )
+        XCTAssertEqual(translated.1[0].points[0].x, 90, accuracy: 0.01)
+        XCTAssertEqual(translated.1[0].points[0].y, 100, accuracy: 0.01)
+
+        let recolored = BoxLassoSelectionEngine.recolorSelection(
+            drawing: translated.0,
+            inkIndices: inkSel,
+            highlights: translated.1,
+            highlightIndices: hlSel,
+            colorHex: "#2563EB"
+        )
+        XCTAssertEqual(recolored.1[0].colorHex, "#2563EB")
+
+        let duplicated = BoxLassoSelectionEngine.duplicateSelection(
+            drawing: recolored.0,
+            inkIndices: inkSel,
+            highlights: recolored.1,
+            highlightIndices: hlSel
+        )
+        XCTAssertEqual(duplicated.drawing.strokes.count, 2)
+        XCTAssertEqual(duplicated.highlights.count, 2)
+
+        let deleted = BoxLassoSelectionEngine.deleteSelection(
+            drawing: duplicated.drawing,
+            inkIndices: duplicated.newInkIndices,
+            highlights: duplicated.highlights,
+            highlightIndices: duplicated.newHighlightIndices
+        )
+        XCTAssertEqual(deleted.0.strokes.count, 1)
+        XCTAssertEqual(deleted.1.count, 1)
+    }
 }

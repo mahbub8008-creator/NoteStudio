@@ -126,4 +126,32 @@ final class NoteFileStoreTests: XCTestCase {
         let restoredOverlay = restoreStore.loadOverlays(noteID: note.id, pageID: pageID)
         XCTAssertEqual(restoredOverlay.stickyNotes.first?.title, "F=ma")
     }
+
+    func testHighlightsRoundTripAndDuplication() throws {
+        let noteID = UUID()
+        let page1 = UUID()
+        let page2 = UUID()
+
+        let stroke = HighlightStroke(
+            points: [HighlightPoint(x: 20, y: 40), HighlightPoint(x: 240, y: 40)],
+            colorHex: "#FFE600",
+            width: 24,
+            opacity: 0.42,
+            tipStyle: .flat,
+            isStraightLine: true
+        )
+        try store.saveHighlights([stroke], noteID: noteID, pageID: page1)
+
+        let loaded = store.loadHighlights(noteID: noteID, pageID: page1)
+        XCTAssertEqual(loaded, [stroke])
+
+        try store.duplicatePageAssets(noteID: noteID, sourcePageID: page1, targetPageID: page2)
+        let duplicated = store.loadHighlights(noteID: noteID, pageID: page2)
+        XCTAssertEqual(duplicated.count, 1)
+        XCTAssertNotEqual(duplicated[0].id, stroke.id)
+        XCTAssertEqual(duplicated[0].points, stroke.points)
+
+        store.deletePageAssets(noteID: noteID, pageID: page1)
+        XCTAssertTrue(store.loadHighlights(noteID: noteID, pageID: page1).isEmpty)
+    }
 }

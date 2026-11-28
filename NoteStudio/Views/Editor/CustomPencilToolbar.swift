@@ -6,20 +6,39 @@ struct CustomPencilToolbar: View {
     let session: EditorSessionController
     @Environment(AppSettings.self) private var settings
 
+    var isVertical: Bool = false
+    var dockPosition: ToolbarDockPosition = .top
+    var isDragging: Bool = false
+    var maxAvailableSize: CGSize = CGSize(width: 900, height: 700)
+    var onDragChanged: ((CGSize) -> Void)? = nil
+    var onDragEnded: ((CGSize) -> Void)? = nil
     let onSnapFeedback: (Bool) -> Void
 
     @State private var isCollapsed = false
     @State private var showPenPopover = false
     @State private var showHighlighterPopover = false
     @State private var showEraserPopover = false
+    @State private var showLassoPopover = false
+    @State private var showLaserPopover = false
     @State private var showTapePopover = false
 
     private let penColors = ["#111827", "#2563EB", "#DC2626", "#16A34A", "#9333EA", "#EA580C", "#0D9488", "#FFFFFF"]
-    private let highlighterColors = ["#FACC15", "#4ADE80", "#60A5FA", "#F472B6", "#FB923C"]
+    private let highlighterColors = ["#FFE600", "#5EEB87", "#5AC8FA", "#FF7EB6", "#FFAD42", "#C084FC"]
+    private let laserColors = ["#FF2D55", "#0EA5E9", "#22C55E", "#FACC15", "#A855F7"]
     private let tapeColors = ["#F59E0B", "#3B82F6", "#10B981", "#EC4899", "#8B5CF6"]
 
     private let penWidths: [CGFloat] = [2.0, 4.0, 8.0]
-    private let highlighterWidths: [CGFloat] = [12.0, 20.0, 30.0]
+    private let highlighterWidths: [CGFloat] = [12.0, 20.0, 32.0]
+
+    private var popoverArrowEdge: Edge {
+        switch dockPosition {
+        case .top: return .top
+        case .bottom: return .bottom
+        case .left: return .leading
+        case .right: return .trailing
+        case .floating: return .top
+        }
+    }
 
     var body: some View {
         if isCollapsed {
@@ -31,60 +50,149 @@ struct CustomPencilToolbar: View {
 
     private var collapsedPill: some View {
         HStack(spacing: 8) {
+            dragGripHandle
             Button {
                 withAnimation(.spring(duration: 0.25)) {
                     isCollapsed = false
                 }
             } label: {
-                Label("Tools", systemImage: "pencil.and.outline")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                HStack(spacing: 6) {
+                    Image(systemName: activeToolIconName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                    if let color = activeToolIndicatorColor {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 0.6))
+                    }
+                    Text("Tools")
+                        .font(.caption.weight(.semibold))
+                }
             }
             .buttonStyle(.plain)
-            Spacer()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(isDragging ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.14), lineWidth: isDragging ? 1.5 : 1))
+        .shadow(color: .black.opacity(isDragging ? 0.18 : 0.10), radius: isDragging ? 12 : 6, x: 0, y: 3)
+        .scaleEffect(isDragging ? 1.03 : 1.0)
     }
 
     private var expandedBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                undoRedoGroup
-                barDivider
-                drawingToolsGroup
-                barDivider
-                overlayToolsGroup
-                barDivider
-                quickFavoritesGroup
-                barDivider
-                utilitiesGroup
+        Group {
+            if isVertical {
+                ViewThatFits(in: .vertical) {
+                    toolbarStack
+                    ScrollView(.vertical, showsIndicators: false) {
+                        toolbarStack
+                    }
+                }
+                .frame(maxHeight: maxAvailableSize.height)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    toolbarStack
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        toolbarStack
+                    }
+                }
+                .frame(maxWidth: maxAvailableSize.width)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
         }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal, isVertical ? 7 : 12)
+        .padding(.vertical, isVertical ? 12 : 7)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18)
+                .stroke(isDragging ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12), lineWidth: isDragging ? 1.6 : 1)
         )
-        .shadow(color: .black.opacity(0.08), radius: 6, x: 0, y: 2)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .shadow(color: .black.opacity(isDragging ? 0.20 : 0.12), radius: isDragging ? 14 : 8, x: 0, y: 4)
+        .scaleEffect(isDragging ? 1.02 : 1.0)
     }
 
+    @ViewBuilder
+    private var toolbarStack: some View {
+        adaptiveStack(spacing: 8) {
+            dragGripHandle
+            barDivider
+            undoRedoGroup
+            barDivider
+            drawingToolsGroup
+            barDivider
+            overlayToolsGroup
+            barDivider
+            quickFavoritesGroup
+            barDivider
+            utilitiesGroup
+        }
+    }
+
+    private var dragGripHandle: some View {
+        Image(systemName: isVertical ? "circle.grid.3x2.fill" : "circle.grid.2x3.fill")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: isVertical ? 34 : 22, height: isVertical ? 22 : 34)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 3, coordinateSpace: .named("floatingWorkspace"))
+                    .onChanged { value in
+                        onDragChanged?(value.translation)
+                    }
+                    .onEnded { value in
+                        onDragEnded?(value.translation)
+                    }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(.spring(duration: 0.25)) {
+                    isCollapsed.toggle()
+                }
+            }
+            .contextMenu {
+                ForEach(ToolbarDockPosition.allCases) { pos in
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            settings.toolbarDockPosition = pos
+                        }
+                    } label: {
+                        Label(
+                            pos == .floating ? "Free Floating" : "Dock \(pos.displayName)",
+                            systemImage: pos.iconName
+                        )
+                    }
+                }
+            }
+            .accessibilityLabel("Drag or dock toolbar")
+    }
+
+    @ViewBuilder
     private var barDivider: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.12))
-            .frame(width: 1, height: 22)
+        if isVertical {
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(width: 22, height: 1)
+        } else {
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(width: 1, height: 22)
+        }
+    }
+
+    @ViewBuilder
+    private func adaptiveStack<Content: View>(
+        spacing: CGFloat,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        if isVertical {
+            VStack(spacing: spacing, content: content)
+        } else {
+            HStack(spacing: spacing, content: content)
+        }
     }
 
     @ViewBuilder
     private var undoRedoGroup: some View {
-        HStack(spacing: 4) {
+        adaptiveStack(spacing: 4) {
             toolbarIconButton(systemName: "arrow.uturn.backward", label: "Undo", isSelected: false) {
                 session.undo()
             }
@@ -97,7 +205,7 @@ struct CustomPencilToolbar: View {
     @ViewBuilder
     private var drawingToolsGroup: some View {
         let isDraw = (session.toolMode == .draw)
-        HStack(spacing: 4) {
+        adaptiveStack(spacing: 4) {
             // Pen
             Button {
                 if isDraw && session.activeCanvasTool == .pen {
@@ -109,21 +217,21 @@ struct CustomPencilToolbar: View {
                 VStack(spacing: 2) {
                     Image(systemName: session.penStyle.iconName)
                         .font(.system(size: 16, weight: .semibold))
-                    Circle()
+                    Capsule()
                         .fill(Color(hex: session.penColorHex))
-                        .frame(width: 12, height: 4)
+                        .frame(width: 14, height: 4)
                         .overlay(Capsule().stroke(Color.primary.opacity(0.25), lineWidth: 0.5))
                 }
-                .frame(width: 38, height: 34)
+                .frame(width: 36, height: 34)
                 .background(isDraw && session.activeCanvasTool == .pen ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
                 .foregroundStyle(isDraw && session.activeCanvasTool == .pen ? Color.accentColor : .primary)
             }
             .buttonStyle(.plain)
-            .popover(isPresented: $showPenPopover) {
+            .popover(isPresented: $showPenPopover, arrowEdge: popoverArrowEdge) {
                 penPopover
             }
 
-            // Highlighter
+            // Highlighter (Notability-style)
             Button {
                 if isDraw && session.activeCanvasTool == .highlighter {
                     showHighlighterPopover = true
@@ -131,19 +239,31 @@ struct CustomPencilToolbar: View {
                     session.selectCanvasTool(.highlighter)
                 }
             } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "highlighter")
-                        .font(.system(size: 16, weight: .semibold))
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color(hex: session.highlighterColorHex).opacity(0.85))
-                        .frame(width: 14, height: 4)
+                ZStack(alignment: .topTrailing) {
+                    VStack(spacing: 2) {
+                        Image(systemName: "highlighter")
+                            .font(.system(size: 16, weight: .semibold))
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Color(hex: session.highlighterColorHex).opacity(0.92))
+                            .frame(width: 15, height: 4)
+                            .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.primary.opacity(0.18), lineWidth: 0.5))
+                    }
+                    .frame(width: 36, height: 34)
+
+                    if session.highlighterStraightLineMode {
+                        Image(systemName: "line.diagonal")
+                            .font(.system(size: 8, weight: .bold))
+                            .padding(2)
+                            .background(Color.accentColor, in: Circle())
+                            .foregroundStyle(.white)
+                            .offset(x: 1, y: -1)
+                    }
                 }
-                .frame(width: 38, height: 34)
                 .background(isDraw && session.activeCanvasTool == .highlighter ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
                 .foregroundStyle(isDraw && session.activeCanvasTool == .highlighter ? Color.accentColor : .primary)
             }
             .buttonStyle(.plain)
-            .popover(isPresented: $showHighlighterPopover) {
+            .popover(isPresented: $showHighlighterPopover, arrowEdge: popoverArrowEdge) {
                 highlighterPopover
             }
 
@@ -158,7 +278,7 @@ struct CustomPencilToolbar: View {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: session.eraserStyle == .vector ? "eraser.fill" : "eraser.line.dashed")
                         .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 38, height: 34)
+                        .frame(width: 36, height: 34)
                     if settings.autoDeselectEraser {
                         Image(systemName: "arrow.uturn.left")
                             .font(.system(size: 8, weight: .bold))
@@ -172,24 +292,60 @@ struct CustomPencilToolbar: View {
                 .foregroundStyle(isDraw && session.activeCanvasTool == .eraser ? Color.accentColor : .primary)
             }
             .buttonStyle(.plain)
-            .popover(isPresented: $showEraserPopover) {
+            .popover(isPresented: $showEraserPopover, arrowEdge: popoverArrowEdge) {
                 eraserPopover
             }
 
-            // Lasso
-            toolbarIconButton(
-                systemName: "lasso",
-                label: "Lasso",
-                isSelected: isDraw && session.activeCanvasTool == .lasso
-            ) {
-                session.selectCanvasTool(.lasso)
+            // Lasso (Freeform & Box)
+            Button {
+                if isDraw && session.activeCanvasTool == .lasso {
+                    showLassoPopover = true
+                } else {
+                    session.selectCanvasTool(.lasso)
+                }
+            } label: {
+                Image(systemName: session.lassoMode.iconName)
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 36, height: 34)
+                    .background(isDraw && session.activeCanvasTool == .lasso ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                    .foregroundStyle(isDraw && session.activeCanvasTool == .lasso ? Color.accentColor : .primary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Lasso (\(session.lassoMode.displayName))")
+            .popover(isPresented: $showLassoPopover, arrowEdge: popoverArrowEdge) {
+                lassoPopover
+            }
+
+            // Laser Pointer (Dot & Trail)
+            Button {
+                if isDraw && session.activeCanvasTool == .laser {
+                    showLaserPopover = true
+                } else {
+                    session.selectCanvasTool(.laser)
+                }
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: "laser.burst")
+                        .font(.system(size: 16, weight: .semibold))
+                    Circle()
+                        .fill(Color(hex: session.laserColorHex))
+                        .frame(width: 6, height: 6)
+                }
+                .frame(width: 36, height: 34)
+                .background(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex).opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                .foregroundStyle(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex) : .primary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Laser Pointer")
+            .popover(isPresented: $showLaserPopover, arrowEdge: popoverArrowEdge) {
+                laserPopover
             }
         }
     }
 
     @ViewBuilder
     private var overlayToolsGroup: some View {
-        HStack(spacing: 4) {
+        adaptiveStack(spacing: 4) {
             toolbarIconButton(
                 systemName: "textbox",
                 label: "Text",
@@ -217,7 +373,7 @@ struct CustomPencilToolbar: View {
                 .foregroundStyle(session.toolMode == .tape ? Color.accentColor : .primary)
             }
             .buttonStyle(.plain)
-            .popover(isPresented: $showTapePopover) {
+            .popover(isPresented: $showTapePopover, arrowEdge: popoverArrowEdge) {
                 tapePopover
             }
 
@@ -234,7 +390,7 @@ struct CustomPencilToolbar: View {
     @ViewBuilder
     private var quickFavoritesGroup: some View {
         if session.toolMode == .tape {
-            HStack(spacing: 7) {
+            adaptiveStack(spacing: 7) {
                 ForEach(tapeColors, id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.tapeColorHex == hex) {
                         session.tapeColorHex = hex
@@ -242,21 +398,58 @@ struct CustomPencilToolbar: View {
                 }
             }
         } else if session.activeCanvasTool == .highlighter {
-            HStack(spacing: 7) {
-                ForEach(highlighterColors, id: \.self) { hex in
+            adaptiveStack(spacing: 7) {
+                ForEach(highlighterColors.prefix(5), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.highlighterColorHex == hex) {
                         session.highlighterColorHex = hex
                     }
                 }
                 barDivider
                 ForEach(highlighterWidths, id: \.self) { w in
-                    sizeDot(diameter: max(6, w * 0.45), isSelected: abs(session.highlighterWidth - w) < 2) {
+                    sizeDot(diameter: max(6, w * 0.42), isSelected: abs(session.highlighterWidth - w) < 2.5) {
                         session.highlighterWidth = w
+                    }
+                }
+                toolbarIconButton(
+                    systemName: "line.diagonal",
+                    label: "Straight Line Highlighter",
+                    isSelected: session.highlighterStraightLineMode
+                ) {
+                    session.highlighterStraightLineMode.toggle()
+                }
+            }
+        } else if session.activeCanvasTool == .laser {
+            adaptiveStack(spacing: 7) {
+                ForEach(laserColors, id: \.self) { hex in
+                    colorDot(hex: hex, isSelected: session.laserColorHex == hex) {
+                        session.laserColorHex = hex
+                    }
+                }
+                barDivider
+                ForEach(LaserPointerStyle.allCases) { style in
+                    toolbarIconButton(
+                        systemName: style.iconName,
+                        label: style.displayName,
+                        isSelected: session.laserStyle == style
+                    ) {
+                        session.laserStyle = style
+                    }
+                }
+            }
+        } else if session.activeCanvasTool == .lasso {
+            adaptiveStack(spacing: 4) {
+                ForEach(LassoMode.allCases) { mode in
+                    toolbarIconButton(
+                        systemName: mode.iconName,
+                        label: mode.displayName,
+                        isSelected: session.lassoMode == mode
+                    ) {
+                        session.lassoMode = mode
                     }
                 }
             }
         } else {
-            HStack(spacing: 7) {
+            adaptiveStack(spacing: 7) {
                 ForEach(penColors.prefix(5), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.penColorHex == hex) {
                         session.penColorHex = hex
@@ -280,7 +473,7 @@ struct CustomPencilToolbar: View {
 
     @ViewBuilder
     private var utilitiesGroup: some View {
-        HStack(spacing: 4) {
+        adaptiveStack(spacing: 4) {
             toolbarIconButton(
                 systemName: "ruler",
                 label: "Ruler",
@@ -370,9 +563,24 @@ struct CustomPencilToolbar: View {
 
     private var highlighterPopover: some View {
         @Bindable var bindableSession = session
+        let customColorBinding = Binding<Color>(
+            get: { Color(hex: session.highlighterColorHex) },
+            set: { newColor in
+                let ui = UIColor(newColor)
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+                ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+                session.highlighterColorHex = String(
+                    format: "#%02X%02X%02X",
+                    Int(round(r * 255)),
+                    Int(round(g * 255)),
+                    Int(round(b * 255))
+                )
+            }
+        )
+
         return Form {
             Section("Highlighter Color") {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     ForEach(highlighterColors, id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.highlighterColorHex == hex) {
                             session.highlighterColorHex = hex
@@ -380,28 +588,63 @@ struct CustomPencilToolbar: View {
                     }
                 }
                 .padding(.vertical, 4)
+                ColorPicker("Custom Color", selection: customColorBinding, supportsOpacity: false)
+            }
+
+            Section("Tip & Straight Line") {
+                Picker("Tip Style", selection: $bindableSession.highlighterTipStyle) {
+                    ForEach(HighlightTipStyle.allCases) { tip in
+                        Label(tip.displayName, systemImage: tip.iconName).tag(tip)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Toggle("Straight Line Mode", isOn: $bindableSession.highlighterStraightLineMode)
+
+                Text("Highlights render cleanly behind pen ink with uniform color. Hold at the end of a freehand stroke to snap straight, with ±8° horizontal/vertical alignment.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Size & Opacity") {
+                HStack(spacing: 12) {
+                    ForEach([10.0, 16.0, 24.0, 34.0], id: \.self) { preset in
+                        Button {
+                            session.highlighterWidth = preset
+                        } label: {
+                            Text("\(Int(preset))")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    abs(session.highlighterWidth - preset) < 2.0 ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
                 VStack(alignment: .leading) {
                     HStack {
                         Text("Width")
                         Spacer()
                         Text("\(Int(session.highlighterWidth)) pt").foregroundStyle(.secondary)
                     }
-                    Slider(value: $bindableSession.highlighterWidth, in: 8...42, step: 1)
+                    Slider(value: $bindableSession.highlighterWidth, in: 6...48, step: 1)
                 }
+
                 VStack(alignment: .leading) {
                     HStack {
                         Text("Opacity")
                         Spacer()
                         Text("\(Int(session.highlighterOpacity * 100))%").foregroundStyle(.secondary)
                     }
-                    Slider(value: $bindableSession.highlighterOpacity, in: 0.15...0.7, step: 0.05)
+                    Slider(value: $bindableSession.highlighterOpacity, in: 0.20...0.65, step: 0.05)
                 }
             }
         }
-        .frame(width: 300, height: 280)
+        .frame(width: 330, height: 470)
     }
 
     private var eraserPopover: some View {
@@ -417,6 +660,15 @@ struct CustomPencilToolbar: View {
                 .pickerStyle(.segmented)
             }
 
+            Section("Erase Target") {
+                Picker("Target", selection: $bindableSession.eraserTarget) {
+                    ForEach(EraserTarget.allCases) { target in
+                        Text(target.displayName).tag(target)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
             Section("Behavior") {
                 Toggle("Auto-Return to Previous Tool", isOn: $bindableSettings.autoDeselectEraser)
                 Text("When enabled, finishing an erase stroke switches right back to your previous Pen, Highlighter, or Lasso.")
@@ -424,7 +676,75 @@ struct CustomPencilToolbar: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 310, height: 240)
+        .frame(width: 320, height: 320)
+    }
+
+    private var lassoPopover: some View {
+        @Bindable var bindableSession = session
+        return Form {
+            Section("Selection Shape") {
+                Picker("Mode", selection: $bindableSession.lassoMode) {
+                    ForEach(LassoMode.allCases) { mode in
+                        Label(mode.displayName, systemImage: mode.iconName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            if session.lassoMode == .box {
+                Section("Box Selection Targets") {
+                    Toggle("Include Ink Strokes", isOn: $bindableSession.lassoIncludeInk)
+                    Toggle("Include Highlights", isOn: $bindableSession.lassoIncludeHighlights)
+                    Text("Drag a rectangle around ink or highlights to move, resize, recolor, duplicate, or delete.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section {
+                    Text("Draw a freeform loop around ink strokes to move, copy, or delete them.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 310, height: 260)
+    }
+
+    private var laserPopover: some View {
+        @Bindable var bindableSession = session
+        return Form {
+            Section("Laser Style") {
+                Picker("Style", selection: $bindableSession.laserStyle) {
+                    ForEach(LaserPointerStyle.allCases) { style in
+                        Label(style.displayName, systemImage: style.iconName).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            Section("Laser Color") {
+                HStack(spacing: 14) {
+                    ForEach(laserColors, id: \.self) { hex in
+                        colorDot(hex: hex, isSelected: session.laserColorHex == hex) {
+                            session.laserColorHex = hex
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section("Fade Timing") {
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text("Trail Duration")
+                        Spacer()
+                        Text(String(format: "%.1f s", session.laserTrailDuration)).foregroundStyle(.secondary)
+                    }
+                    Slider(value: $bindableSession.laserTrailDuration, in: 0.6...2.5, step: 0.1)
+                }
+            }
+        }
+        .frame(width: 310, height: 300)
     }
 
     private var tapePopover: some View {
@@ -454,6 +774,36 @@ struct CustomPencilToolbar: View {
     }
 
     // MARK: - Small UI Atoms
+
+    private var activeToolIconName: String {
+        switch session.toolMode {
+        case .draw:
+            switch session.activeCanvasTool {
+            case .pen: return session.penStyle.iconName
+            case .highlighter: return "highlighter"
+            case .eraser: return session.eraserStyle == .vector ? "eraser.fill" : "eraser.line.dashed"
+            case .lasso: return session.lassoMode.iconName
+            case .laser: return "laser.burst"
+            }
+        case .text: return "textbox"
+        case .tape: return "rectangle.fill"
+        case .formAndSelect: return "hand.point.up.left"
+        }
+    }
+
+    private var activeToolIndicatorColor: Color? {
+        switch session.toolMode {
+        case .draw:
+            switch session.activeCanvasTool {
+            case .pen: return Color(hex: session.penColorHex)
+            case .highlighter: return Color(hex: session.highlighterColorHex)
+            case .laser: return Color(hex: session.laserColorHex)
+            case .eraser, .lasso: return nil
+            }
+        case .tape: return Color(hex: session.tapeColorHex)
+        case .text, .formAndSelect: return nil
+        }
+    }
 
     private func toolbarIconButton(
         systemName: String,

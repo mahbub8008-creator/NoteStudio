@@ -124,8 +124,12 @@ private struct BlankPageRepresentable: UIViewRepresentable {
         view.showTemplateBackground = true
         view.applyTemplate(template, theme: theme)
         view.applyDrawing(NoteFileStore.shared.loadDrawing(noteID: noteID, pageID: pageID))
+        view.applyHighlights(NoteFileStore.shared.loadHighlights(noteID: noteID, pageID: pageID))
         view.onDrawingChanged = { drawing in
             try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
+        }
+        view.onHighlightsChanged = { strokes in
+            try? NoteFileStore.shared.saveHighlights(strokes, noteID: noteID, pageID: pageID)
         }
         view.onCanvasBecameActive = { canvas in
             session.registerCanvas(canvas, singlePageView: view, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
@@ -150,14 +154,7 @@ private struct BlankPageRepresentable: UIViewRepresentable {
     }
 
     private func configureBehavior(_ view: SinglePageCanvasUIView) {
-        view.autoShapeEnabled = settings.autoShapeEnabled
-        view.stabilizationStrength = settings.stabilizationStrength
-        view.inkLineStyle = settings.inkLineStyle
-        view.doubleTapTogglesEraser = settings.doubleTapTogglesEraser
-        view.showHoverPreview = settings.showHoverPreview
-        view.canvasView.drawingPolicy = settings.pencilOnlyDrawing ? .pencilOnly : .anyInput
-        view.canvasView.tool = session.currentPKTool
-        view.canvasView.isRulerActive = session.isRulerActive
+        view.applySessionConfig(session: session, settings: settings, isDarkPaper: theme.isDark)
         view.isUserInteractionEnabled = (toolMode == .draw)
     }
 }

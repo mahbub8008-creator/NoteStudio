@@ -58,6 +58,7 @@ enum CustomCanvasTool: String, CaseIterable, Identifiable {
     case highlighter
     case eraser
     case lasso
+    case laser
 
     var id: String { rawValue }
 
@@ -67,6 +68,7 @@ enum CustomCanvasTool: String, CaseIterable, Identifiable {
         case .highlighter: return "Highlighter"
         case .eraser: return "Eraser"
         case .lasso: return "Lasso"
+        case .laser: return "Laser"
         }
     }
 }
@@ -74,6 +76,7 @@ enum CustomCanvasTool: String, CaseIterable, Identifiable {
 @Observable
 final class EditorSessionController {
     private let registeredCanvases = NSHashTable<PKCanvasView>.weakObjects()
+    private let registeredPageViews = NSHashTable<SinglePageCanvasUIView>.weakObjects()
     weak var activeCanvasView: PKCanvasView?
     weak var activeSinglePageView: SinglePageCanvasUIView?
 
@@ -83,7 +86,9 @@ final class EditorSessionController {
 
     private(set) var previousNonEraserTool: CustomCanvasTool = .pen
 
-    var toolMode: EditorToolMode = .draw
+    var toolMode: EditorToolMode = .draw {
+        didSet { applyCurrentToolToAllCanvases() }
+    }
 
     var penStyle: CustomPenStyle = .pen {
         didSet { applyCurrentToolToAllCanvases() }
@@ -97,20 +102,74 @@ final class EditorSessionController {
         didSet { applyCurrentToolToAllCanvases() }
     }
 
-    var highlighterColorHex: String = "#FACC15" {
+    var highlighterColorHex: String = "#FFE600" {
         didSet { applyCurrentToolToAllCanvases() }
     }
 
-    var highlighterWidth: CGFloat = 18.0 {
+    var highlighterWidth: CGFloat = 20.0 {
         didSet { applyCurrentToolToAllCanvases() }
     }
 
-    var highlighterOpacity: CGFloat = 0.38 {
+    var highlighterOpacity: CGFloat = 0.42 {
         didSet { applyCurrentToolToAllCanvases() }
+    }
+
+    var highlighterTipStyle: HighlightTipStyle = AppSettings.shared.highlighterTipStyle {
+        didSet {
+            AppSettings.shared.highlighterTipStyle = highlighterTipStyle
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var highlighterStraightLineMode: Bool = AppSettings.shared.highlighterStraightLineMode {
+        didSet {
+            AppSettings.shared.highlighterStraightLineMode = highlighterStraightLineMode
+            applyCurrentToolToAllCanvases()
+        }
     }
 
     var eraserStyle: EraserStyle = .vector {
         didSet { applyCurrentToolToAllCanvases() }
+    }
+
+    var eraserTarget: EraserTarget = AppSettings.shared.eraserTarget {
+        didSet {
+            AppSettings.shared.eraserTarget = eraserTarget
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var lassoMode: LassoMode = AppSettings.shared.lassoMode {
+        didSet {
+            AppSettings.shared.lassoMode = lassoMode
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var lassoIncludeInk: Bool = true {
+        didSet { applyCurrentToolToAllCanvases() }
+    }
+
+    var lassoIncludeHighlights: Bool = true {
+        didSet { applyCurrentToolToAllCanvases() }
+    }
+
+    var laserStyle: LaserPointerStyle = AppSettings.shared.laserStyle {
+        didSet {
+            AppSettings.shared.laserStyle = laserStyle
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var laserColorHex: String = "#FF2D55" {
+        didSet { applyCurrentToolToAllCanvases() }
+    }
+
+    var laserTrailDuration: Double = AppSettings.shared.laserTrailDuration {
+        didSet {
+            AppSettings.shared.laserTrailDuration = laserTrailDuration
+            applyCurrentToolToAllCanvases()
+        }
     }
 
     var tapeColorHex: String = "#F59E0B"
@@ -132,14 +191,14 @@ final class EditorSessionController {
             )
         case .eraser:
             return PKEraserTool(eraserStyle == .vector ? .vector : .bitmap)
-        case .lasso:
+        case .lasso, .laser:
             return PKLassoTool()
         }
     }
 
     func selectCanvasTool(_ tool: CustomCanvasTool) {
         toolMode = .draw
-        if tool != .eraser {
+        if tool != .eraser && tool != .laser {
             previousNonEraserTool = tool
         }
         activeCanvasTool = tool
@@ -173,9 +232,13 @@ final class EditorSessionController {
         if !registeredCanvases.contains(canvasView) {
             registeredCanvases.add(canvasView)
         }
+        if let singlePageView, !registeredPageViews.contains(singlePageView) {
+            registeredPageViews.add(singlePageView)
+        }
         canvasView.drawingPolicy = pencilOnly ? .pencilOnly : .anyInput
         canvasView.tool = currentPKTool
         canvasView.isRulerActive = isRulerActive
+        singlePageView?.applySessionConfig(session: self, settings: AppSettings.shared)
         if makeActive || activeCanvasView == nil {
             activeCanvasView = canvasView
             if let singlePageView {
@@ -190,6 +253,9 @@ final class EditorSessionController {
             canvas.tool = tool
             canvas.isRulerActive = isRulerActive
         }
+        for pageView in registeredPageViews.allObjects {
+            pageView.applySessionConfig(session: self, settings: AppSettings.shared)
+        }
     }
 
     func updateDrawingPolicy(pencilOnly: Bool) {
@@ -197,14 +263,25 @@ final class EditorSessionController {
         for canvas in registeredCanvases.allObjects {
             canvas.drawingPolicy = policy
         }
+        for pageView in registeredPageViews.allObjects {
+            pageView.pencilOnlyDrawing = pencilOnly
+        }
     }
 
     func undo() {
-        activeCanvasView?.undoManager?.undo()
+        if let pageView = activeSinglePageView {
+            pageView.performUndo()
+        } else {
+            activeCanvasView?.undoManager?.undo()
+        }
     }
 
     func redo() {
-        activeCanvasView?.undoManager?.redo()
+        if let pageView = activeSinglePageView {
+            pageView.performRedo()
+        } else {
+            activeCanvasView?.undoManager?.redo()
+        }
     }
 
     @discardableResult

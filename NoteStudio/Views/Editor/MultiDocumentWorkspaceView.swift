@@ -205,13 +205,16 @@ struct MultiDocumentWorkspaceView: View {
         VStack(spacing: 0) {
             tabBarView
             topActionBar
-            CustomPencilToolbar(session: session) { snapped in
-                if !snapped {
-                    alertMessage = "Draw a line, circle, triangle, or rectangle first, then tap Snap Shape (or hold Apple Pencil briefly at the end of a stroke)."
+            Divider()
+            ZStack {
+                workspaceContent
+                FloatingToolbarContainer(session: session) { snapped in
+                    if !snapped {
+                        alertMessage = "Draw a highlight stroke or a line, circle, triangle, or rectangle first, then tap Snap Shape (or hold Apple Pencil briefly at the end of a stroke)."
+                    }
                 }
             }
-            Divider()
-            workspaceContent
+            .coordinateSpace(name: "floatingWorkspace")
         }
         .background(Color(.systemGroupedBackground))
         .overlay {

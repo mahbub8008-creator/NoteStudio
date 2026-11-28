@@ -43,6 +43,42 @@ final class AppSettings {
         didSet { defaults.set(autoDeselectEraser, forKey: Keys.autoDeselectEraser) }
     }
 
+    var toolbarDockPosition: ToolbarDockPosition {
+        didSet { defaults.set(toolbarDockPosition.rawValue, forKey: Keys.toolbarDockPosition) }
+    }
+
+    var toolbarFloatingX: Double {
+        didSet { defaults.set(toolbarFloatingX, forKey: Keys.toolbarFloatingX) }
+    }
+
+    var toolbarFloatingY: Double {
+        didSet { defaults.set(toolbarFloatingY, forKey: Keys.toolbarFloatingY) }
+    }
+
+    var highlighterTipStyle: HighlightTipStyle {
+        didSet { defaults.set(highlighterTipStyle.rawValue, forKey: Keys.highlighterTipStyle) }
+    }
+
+    var highlighterStraightLineMode: Bool {
+        didSet { defaults.set(highlighterStraightLineMode, forKey: Keys.highlighterStraightLineMode) }
+    }
+
+    var eraserTarget: EraserTarget {
+        didSet { defaults.set(eraserTarget.rawValue, forKey: Keys.eraserTarget) }
+    }
+
+    var lassoMode: LassoMode {
+        didSet { defaults.set(lassoMode.rawValue, forKey: Keys.lassoMode) }
+    }
+
+    var laserStyle: LaserPointerStyle {
+        didSet { defaults.set(laserStyle.rawValue, forKey: Keys.laserStyle) }
+    }
+
+    var laserTrailDuration: Double {
+        didSet { defaults.set(laserTrailDuration, forKey: Keys.laserTrailDuration) }
+    }
+
     private enum Keys {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
@@ -53,6 +89,15 @@ final class AppSettings {
         static let doubleTapTogglesEraser = "settings.doubleTapTogglesEraser"
         static let showHoverPreview = "settings.showHoverPreview"
         static let autoDeselectEraser = "settings.autoDeselectEraser"
+        static let toolbarDockPosition = "settings.toolbarDockPosition"
+        static let toolbarFloatingX = "settings.toolbarFloatingX"
+        static let toolbarFloatingY = "settings.toolbarFloatingY"
+        static let highlighterTipStyle = "settings.highlighterTipStyle"
+        static let highlighterStraightLineMode = "settings.highlighterStraightLineMode"
+        static let eraserTarget = "settings.eraserTarget"
+        static let lassoMode = "settings.lassoMode"
+        static let laserStyle = "settings.laserStyle"
+        static let laserTrailDuration = "settings.laserTrailDuration"
     }
 
     init() {
@@ -99,6 +144,45 @@ final class AppSettings {
             self.autoDeselectEraser = true
         } else {
             self.autoDeselectEraser = defaults.bool(forKey: Keys.autoDeselectEraser)
+        }
+
+        let dockRaw = defaults.string(forKey: Keys.toolbarDockPosition) ?? ToolbarDockPosition.top.rawValue
+        self.toolbarDockPosition = ToolbarDockPosition(rawValue: dockRaw) ?? .top
+
+        if defaults.object(forKey: Keys.toolbarFloatingX) == nil {
+            self.toolbarFloatingX = 0.5
+        } else {
+            self.toolbarFloatingX = defaults.double(forKey: Keys.toolbarFloatingX)
+        }
+
+        if defaults.object(forKey: Keys.toolbarFloatingY) == nil {
+            self.toolbarFloatingY = 0.08
+        } else {
+            self.toolbarFloatingY = defaults.double(forKey: Keys.toolbarFloatingY)
+        }
+
+        let tipRaw = defaults.string(forKey: Keys.highlighterTipStyle) ?? HighlightTipStyle.rounded.rawValue
+        self.highlighterTipStyle = HighlightTipStyle(rawValue: tipRaw) ?? .rounded
+
+        if defaults.object(forKey: Keys.highlighterStraightLineMode) == nil {
+            self.highlighterStraightLineMode = false
+        } else {
+            self.highlighterStraightLineMode = defaults.bool(forKey: Keys.highlighterStraightLineMode)
+        }
+
+        let targetRaw = defaults.string(forKey: Keys.eraserTarget) ?? EraserTarget.all.rawValue
+        self.eraserTarget = EraserTarget(rawValue: targetRaw) ?? .all
+
+        let lassoRaw = defaults.string(forKey: Keys.lassoMode) ?? LassoMode.freeform.rawValue
+        self.lassoMode = LassoMode(rawValue: lassoRaw) ?? .freeform
+
+        let laserRaw = defaults.string(forKey: Keys.laserStyle) ?? LaserPointerStyle.trail.rawValue
+        self.laserStyle = LaserPointerStyle(rawValue: laserRaw) ?? .trail
+
+        if defaults.object(forKey: Keys.laserTrailDuration) == nil {
+            self.laserTrailDuration = 1.2
+        } else {
+            self.laserTrailDuration = defaults.double(forKey: Keys.laserTrailDuration)
         }
     }
 }

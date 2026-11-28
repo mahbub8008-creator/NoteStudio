@@ -304,6 +304,7 @@ enum PDFService {
         let data = renderer.pdfData { ctx in
             for (idx, pageMeta) in pages.enumerated() {
                 let drawing = store.loadDrawing(noteID: note.id, pageID: pageMeta.id)
+                let highlights = store.loadHighlights(noteID: note.id, pageID: pageMeta.id)
                 let overlays = store.loadOverlays(noteID: note.id, pageID: pageMeta.id)
 
                 let baseRect: CGRect
@@ -331,6 +332,12 @@ enum PDFService {
                 } else {
                     let template = pageMeta.templateOverride ?? note.template
                     PaperTemplateRenderer.draw(template: template, theme: note.theme, in: baseRect, context: cg)
+                }
+
+                // Draw Notability-style highlights behind ink so pen stays crisp and PDF text stays legible
+                if !highlights.isEmpty {
+                    let isDarkPaper = (note.kind != .pdf && note.theme.isDark)
+                    drawHighlights(highlights, in: cg, isDarkPaper: isDarkPaper)
                 }
 
                 // Draw PencilKit ink
@@ -393,9 +400,20 @@ enum PDFService {
                 )
             }
 
+            let sourceSize = note.kind == .whiteboard ? CGSize(width: 2000, height: 2000) : defaultPageSize
+            let highlights = store.loadHighlights(noteID: note.id, pageID: firstPage.id)
+            if !highlights.isEmpty {
+                cg.saveGState()
+                let scaleX = thumbSize.width / max(1, sourceSize.width)
+                let scaleY = thumbSize.height / max(1, sourceSize.height)
+                cg.scaleBy(x: scaleX, y: scaleY)
+                let isDarkPaper = (note.kind != .pdf && note.theme.isDark)
+                drawHighlights(highlights, in: cg, isDarkPaper: isDarkPaper)
+                cg.restoreGState()
+            }
+
             let drawing = store.loadDrawing(noteID: note.id, pageID: firstPage.id)
             if !drawing.strokes.isEmpty {
-                let sourceSize = note.kind == .whiteboard ? CGSize(width: 2000, height: 2000) : defaultPageSize
                 let ink = drawing.image(from: CGRect(origin: .zero, size: sourceSize), scale: 1.0)
                 ink.draw(in: rect)
             }
@@ -415,6 +433,26 @@ enum PDFService {
     }
 
     // MARK: - Private Drawing Helpers
+
+    private static func drawHighlights(_ highlights: [HighlightStroke], in context: CGContext, isDarkPaper: Bool) {
+        guard !highlights.isEmpty else { return }
+        context.saveGState()
+        context.setBlendMode(isDarkPaper ? .normal : .multiply)
+        for stroke in highlights {
+            context.saveGState()
+            context.setAlpha(CGFloat(stroke.opacity))
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            context.setStrokeColor(UIColor(hex: stroke.colorHex).cgColor)
+            context.setLineWidth(CGFloat(stroke.width))
+            context.setLineCap(stroke.tipStyle == .flat ? .butt : .round)
+            context.setLineJoin(.round)
+            context.addPath(HighlightStrokeProcessor.makeSmoothCGPath(for: stroke))
+            context.strokePath()
+            context.endTransparencyLayer()
+            context.restoreGState()
+        }
+        context.restoreGState()
+    }
 
     private static func renderSingleTemplatePDFPage(size: CGSize, template: PaperTemplate, theme: PaperTheme) -> Data {
         let rect = CGRect(origin: .zero, size: size)

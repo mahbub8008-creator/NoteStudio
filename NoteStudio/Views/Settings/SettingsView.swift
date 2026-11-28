@@ -53,6 +53,35 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Toolbar & Tools") {
+                    Picker("Default Toolbar Dock", selection: $bindableSettings.toolbarDockPosition) {
+                        ForEach(ToolbarDockPosition.allCases) { pos in
+                            Label(pos.displayName, systemImage: pos.iconName).tag(pos)
+                        }
+                    }
+                    Picker("Highlighter Tip", selection: $bindableSettings.highlighterTipStyle) {
+                        ForEach(HighlightTipStyle.allCases) { tip in
+                            Label(tip.displayName, systemImage: tip.iconName).tag(tip)
+                        }
+                    }
+                    Toggle("Straight-Line Highlighter Mode", isOn: $bindableSettings.highlighterStraightLineMode)
+                    Picker("Default Eraser Target", selection: $bindableSettings.eraserTarget) {
+                        ForEach(EraserTarget.allCases) { target in
+                            Text(target.displayName).tag(target)
+                        }
+                    }
+                    Picker("Default Lasso Mode", selection: $bindableSettings.lassoMode) {
+                        ForEach(LassoMode.allCases) { mode in
+                            Label(mode.displayName, systemImage: mode.iconName).tag(mode)
+                        }
+                    }
+                    Picker("Default Laser Style", selection: $bindableSettings.laserStyle) {
+                        ForEach(LaserPointerStyle.allCases) { style in
+                            Label(style.displayName, systemImage: style.iconName).tag(style)
+                        }
+                    }
+                }
+
                 Section("Local Backup & Files") {
                     Button {
                         exportBackup()

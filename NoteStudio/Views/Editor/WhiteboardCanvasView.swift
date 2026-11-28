@@ -104,6 +104,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         pageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         pageView.applyTemplate(template, theme: theme)
         pageView.applyDrawing(NoteFileStore.shared.loadDrawing(noteID: noteID, pageID: pageID))
+        pageView.applyHighlights(NoteFileStore.shared.loadHighlights(noteID: noteID, pageID: pageID))
 
         let overlayHost = UIHostingController(rootView: makeOverlayView())
         overlayHost.view.backgroundColor = .clear
@@ -123,6 +124,9 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         pageView.onDrawingChanged = { [weak coordinator = context.coordinator] drawing in
             try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
             coordinator?.expandCanvasIfNeeded(strokeBounds: drawing.bounds)
+        }
+        pageView.onHighlightsChanged = { strokes in
+            try? NoteFileStore.shared.saveHighlights(strokes, noteID: noteID, pageID: pageID)
         }
         pageView.onCanvasBecameActive = { canvas in
             session.registerCanvas(canvas, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
@@ -169,14 +173,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
     }
 
     private func updatePageViewConfig(_ pageView: SinglePageCanvasUIView) {
-        pageView.autoShapeEnabled = settings.autoShapeEnabled
-        pageView.stabilizationStrength = settings.stabilizationStrength
-        pageView.inkLineStyle = settings.inkLineStyle
-        pageView.doubleTapTogglesEraser = settings.doubleTapTogglesEraser
-        pageView.showHoverPreview = settings.showHoverPreview
-        pageView.canvasView.drawingPolicy = settings.pencilOnlyDrawing ? .pencilOnly : .anyInput
-        pageView.canvasView.tool = session.currentPKTool
-        pageView.canvasView.isRulerActive = session.isRulerActive
+        pageView.applySessionConfig(session: session, settings: settings, isDarkPaper: theme.isDark)
         pageView.isUserInteractionEnabled = (toolMode == .draw)
     }
 

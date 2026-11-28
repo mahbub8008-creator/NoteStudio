@@ -124,6 +124,11 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                         noteID: parent.note.id,
                         pageID: container.pageID
                     )
+                    try? NoteFileStore.shared.saveHighlights(
+                        container.canvasContainer.highlightStrokes,
+                        noteID: parent.note.id,
+                        pageID: container.pageID
+                    )
                 }
                 savePDFAnnotationsToDisk()
             }
@@ -137,20 +142,17 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
 
             container.toolMode = parent.toolMode
             container.canvasContainer.showTemplateBackground = false
-            container.canvasContainer.autoShapeEnabled = settings.autoShapeEnabled
-            container.canvasContainer.stabilizationStrength = settings.stabilizationStrength
-            container.canvasContainer.inkLineStyle = settings.inkLineStyle
-            container.canvasContainer.doubleTapTogglesEraser = settings.doubleTapTogglesEraser
-            container.canvasContainer.showHoverPreview = settings.showHoverPreview
-            container.canvasContainer.canvasView.drawingPolicy = settings.pencilOnlyDrawing ? .pencilOnly : .anyInput
-            container.canvasContainer.canvasView.tool = session.currentPKTool
-            container.canvasContainer.canvasView.isRulerActive = session.isRulerActive
+            container.canvasContainer.applySessionConfig(session: session, settings: settings, isDarkPaper: false)
 
             if container.needsInitialLoad {
                 container.needsInitialLoad = false
                 container.canvasContainer.applyDrawing(NoteFileStore.shared.loadDrawing(noteID: noteID, pageID: pageID))
+                container.canvasContainer.applyHighlights(NoteFileStore.shared.loadHighlights(noteID: noteID, pageID: pageID))
                 container.canvasContainer.onDrawingChanged = { drawing in
                     try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
+                }
+                container.canvasContainer.onHighlightsChanged = { strokes in
+                    try? NoteFileStore.shared.saveHighlights(strokes, noteID: noteID, pageID: pageID)
                 }
                 container.canvasContainer.onCanvasBecameActive = { [weak self] canvas in
                     session.registerCanvas(canvas, singlePageView: container.canvasContainer, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)

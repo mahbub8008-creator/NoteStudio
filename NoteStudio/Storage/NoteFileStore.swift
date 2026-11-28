@@ -110,6 +110,10 @@ final class NoteFileStore {
         pagesDirectory(for: noteID).appendingPathComponent("\(pageID.uuidString).pkdrawing")
     }
 
+    func highlightsURL(noteID: UUID, pageID: UUID) -> URL {
+        pagesDirectory(for: noteID).appendingPathComponent("\(pageID.uuidString).highlights.json")
+    }
+
     func overlaysURL(noteID: UUID, pageID: UUID) -> URL {
         pagesDirectory(for: noteID).appendingPathComponent("\(pageID.uuidString).overlays.json")
     }
@@ -142,6 +146,30 @@ final class NoteFileStore {
         try ensureNoteDirectories(for: noteID)
         let url = drawingURL(noteID: noteID, pageID: pageID)
         try drawing.dataRepresentation().write(to: url, options: .atomic)
+    }
+
+    // MARK: - Highlights
+
+    func loadHighlights(noteID: UUID, pageID: UUID) -> [HighlightStroke] {
+        let url = highlightsURL(noteID: noteID, pageID: pageID)
+        guard let data = try? Data(contentsOf: url),
+              let strokes = try? decoder.decode([HighlightStroke].self, from: data) else {
+            return []
+        }
+        return strokes
+    }
+
+    func saveHighlights(_ strokes: [HighlightStroke], noteID: UUID, pageID: UUID) throws {
+        try ensureNoteDirectories(for: noteID)
+        let url = highlightsURL(noteID: noteID, pageID: pageID)
+        if strokes.isEmpty {
+            if fm.fileExists(atPath: url.path) {
+                try? fm.removeItem(at: url)
+            }
+            return
+        }
+        let data = try encoder.encode(strokes)
+        try data.write(to: url, options: .atomic)
     }
 
     // MARK: - Overlays
@@ -196,6 +224,7 @@ final class NoteFileStore {
 
     func deletePageAssets(noteID: UUID, pageID: UUID) {
         try? fm.removeItem(at: drawingURL(noteID: noteID, pageID: pageID))
+        try? fm.removeItem(at: highlightsURL(noteID: noteID, pageID: pageID))
         try? fm.removeItem(at: overlaysURL(noteID: noteID, pageID: pageID))
     }
 
@@ -204,6 +233,15 @@ final class NoteFileStore {
         let srcDrawing = drawingURL(noteID: noteID, pageID: sourcePageID)
         if fm.fileExists(atPath: srcDrawing.path) {
             try fm.copyItem(at: srcDrawing, to: drawingURL(noteID: noteID, pageID: targetPageID))
+        }
+        let sourceHighlights = loadHighlights(noteID: noteID, pageID: sourcePageID)
+        if !sourceHighlights.isEmpty {
+            let duplicatedHighlights = sourceHighlights.map { stroke in
+                var copy = stroke
+                copy.id = UUID()
+                return copy
+            }
+            try saveHighlights(duplicatedHighlights, noteID: noteID, pageID: targetPageID)
         }
         var payload = loadOverlays(noteID: noteID, pageID: sourcePageID)
         payload.textBoxes = payload.textBoxes.map { var item = $0; item.id = UUID(); return item }

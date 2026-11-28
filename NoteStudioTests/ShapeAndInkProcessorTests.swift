@@ -142,4 +142,57 @@ final class ShapeAndInkProcessorTests: XCTestCase {
         let dotted = ShapeAndInkProcessor.convertToStyledStrokes(stroke, style: .dotted)
         XCTAssertGreaterThan(dotted.count, 6)
     }
+
+    func testHighlighterHorizontalAndVerticalSnap() {
+        let start = CGPoint(x: 100, y: 200)
+        let nearlyHorizontal = CGPoint(x: 260, y: 208) // ~2.86 deg
+        let snappedH = HighlightStrokeProcessor.snapEndpoint(nearlyHorizontal, from: start)
+        XCTAssertEqual(snappedH.y, start.y, accuracy: 0.01)
+        XCTAssertEqual(snappedH.x, 260, accuracy: 0.01)
+
+        let nearlyVertical = CGPoint(x: 105, y: 380) // ~1.59 deg from vertical
+        let snappedV = HighlightStrokeProcessor.snapEndpoint(nearlyVertical, from: start)
+        XCTAssertEqual(snappedV.x, start.x, accuracy: 0.01)
+        XCTAssertEqual(snappedV.y, 380, accuracy: 0.01)
+
+        let diagonal = CGPoint(x: 220, y: 320) // 45 deg
+        let unsnapped = HighlightStrokeProcessor.snapEndpoint(diagonal, from: start)
+        XCTAssertEqual(unsnapped.x, 220, accuracy: 0.01)
+        XCTAssertEqual(unsnapped.y, 320, accuracy: 0.01)
+    }
+
+    func testHighlighterShouldStraightenOnHoldAndEraseSplit() {
+        let points = (0...10).map { i in
+            CGPoint(x: 40 + CGFloat(i) * 20, y: 100 + (i % 2 == 0 ? 2 : -2))
+        }
+        XCTAssertTrue(HighlightStrokeProcessor.shouldStraightenOnHold(points: points))
+
+        let stroke = HighlightStroke(
+            points: points.map(HighlightPoint.init),
+            colorHex: "#FFE600",
+            width: 20,
+            opacity: 0.42,
+            tipStyle: .flat,
+            isStraightLine: false
+        )
+
+        // Whole-stroke vector erase removes entire stroke
+        let vectorErased = HighlightStrokeProcessor.eraseStrokes(
+            [stroke],
+            along: [CGPoint(x: 140, y: 100)],
+            style: .vector,
+            eraserRadius: 12
+        )
+        XCTAssertTrue(vectorErased.isEmpty)
+
+        // Pixel bitmap erase splits straight highlight in the middle into 2 segments
+        let pixelErased = HighlightStrokeProcessor.eraseStrokes(
+            [stroke],
+            along: [CGPoint(x: 140, y: 100)],
+            style: .bitmap,
+            eraserRadius: 12
+        )
+        XCTAssertEqual(pixelErased.count, 2)
+        XCTAssertEqual(pixelErased[0].tipStyle, .flat)
+    }
 }
