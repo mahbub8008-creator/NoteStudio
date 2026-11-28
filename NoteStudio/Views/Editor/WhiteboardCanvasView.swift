@@ -46,18 +46,20 @@ struct WhiteboardCanvasView: View {
 
             HStack(spacing: 10) {
                 Text("\(Int(currentZoom * 100))%")
-                    .font(.caption.monospacedDigit())
-                    .padding(.horizontal, 10)
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(StudioTheme.textPrimary)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .studioFloatingCapsule(shadowRadius: 6)
 
                 Button("Reset 100%") {
                     currentZoom = 1.0
                 }
                 .font(.caption.weight(.semibold))
-                .padding(.horizontal, 10)
+                .foregroundStyle(StudioTheme.textPrimary)
+                .padding(.horizontal, 11)
                 .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
+                .studioFloatingCapsule(shadowRadius: 6)
             }
             .padding(16)
         }

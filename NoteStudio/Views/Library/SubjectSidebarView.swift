@@ -56,6 +56,8 @@ struct SubjectSidebarView: View {
             subjectsSection
             tagsSection
         }
+        .scrollContentBackground(.hidden)
+        .background(StudioTheme.surfaceBase)
         .navigationTitle("NoteStudio")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -88,12 +90,17 @@ struct SubjectSidebarView: View {
 
     @ViewBuilder
     private var librarySection: some View {
-        Section("Library") {
+        Section {
             sidebarRow(title: "All Notes", icon: "tray.full", count: activeNotes.count, filter: .allNotes)
             sidebarRow(title: "Recents", icon: "clock", count: min(activeNotes.count, 15), filter: .recents)
             sidebarRow(title: "Favorites", icon: "star.fill", tint: .yellow, count: activeNotes.filter(\.isFavorite).count, filter: .favorites)
             sidebarRow(title: "Unfiled", icon: "doc", count: activeNotes.filter { $0.subject == nil }.count, filter: .unfiled)
             sidebarRow(title: "Trash", icon: "trash", tint: .red, count: trashedNotes.count, filter: .trash)
+        } header: {
+            Text("Library")
+                .font(.caption2.weight(.bold))
+                .tracking(0.8)
+                .foregroundStyle(StudioTheme.textSecondary)
         }
     }
 
@@ -109,6 +116,9 @@ struct SubjectSidebarView: View {
         } header: {
             HStack {
                 Text("Subjects")
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.8)
+                    .foregroundStyle(StudioTheme.textSecondary)
                 Spacer()
                 Menu {
                     Button {
@@ -169,6 +179,9 @@ struct SubjectSidebarView: View {
         } header: {
             HStack {
                 Text("Tags")
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.8)
+                    .foregroundStyle(StudioTheme.textSecondary)
                 Spacer()
                 Button {
                     newTagName = ""
@@ -188,8 +201,8 @@ struct SubjectSidebarView: View {
                 Text("#\(tag.name)")
                 Spacer()
                 Text("\(activeCount)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(StudioTheme.textSecondary)
             }
         } icon: {
             Image(systemName: "tag.fill")
@@ -210,7 +223,7 @@ struct SubjectSidebarView: View {
     private func sidebarRow(
         title: String,
         icon: String,
-        tint: Color = .accentColor,
+        tint: Color = StudioTheme.accent,
         count: Int,
         filter: LibraryFilter
     ) -> some View {
@@ -219,8 +232,8 @@ struct SubjectSidebarView: View {
                 Text(title)
                 Spacer()
                 Text("\(count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(StudioTheme.textSecondary)
             }
         } icon: {
             Image(systemName: icon)
@@ -236,8 +249,8 @@ struct SubjectSidebarView: View {
                 Text(subject.name)
                 Spacer()
                 Text("\(count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(StudioTheme.textSecondary)
             }
         } icon: {
             Image(systemName: subject.iconName)

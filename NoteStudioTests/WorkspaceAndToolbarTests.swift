@@ -322,4 +322,16 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertEqual(clampedRight.x, container.width - 6 - toolbarSize.width * 0.5, accuracy: 1.0)
         XCTAssertEqual(clampedRight.y, 310, accuracy: 1.0)
     }
+
+    func testStudioThemeResolvesDistinctDarkAndLightTokens() {
+        let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+
+        XCTAssertEqual(StudioTheme.uiCanvas.resolvedColor(with: darkTraits).hexString, "#0E1116")
+        XCTAssertEqual(StudioTheme.uiCanvas.resolvedColor(with: lightTraits).hexString, "#E6EBF2")
+        XCTAssertEqual(StudioTheme.uiSurfaceElevated.resolvedColor(with: darkTraits).hexString, "#1C222E")
+        XCTAssertEqual(StudioTheme.uiSurfaceElevated.resolvedColor(with: lightTraits).hexString, "#FFFFFF")
+        XCTAssertEqual(StudioTheme.uiAccent.resolvedColor(with: darkTraits).hexString, "#2DD4BF")
+        XCTAssertEqual(StudioTheme.uiAccent.resolvedColor(with: lightTraits).hexString, "#0D9488")
+    }
 }

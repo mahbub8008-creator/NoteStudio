@@ -77,10 +77,11 @@ struct BlankNotePagesView: View {
                             .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 3)
                             .overlay(alignment: .bottomTrailing) {
                                 Text("Page \(index + 1)")
-                                    .font(.caption2.weight(.medium))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(StudioTheme.textPrimary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .studioFloatingCapsule(shadowRadius: 4)
                                     .padding(10)
                             }
                             .background(
@@ -101,9 +102,10 @@ struct BlankNotePagesView: View {
                         Button(action: onAddPage) {
                             Label("Add Page", systemImage: "plus.rectangle.on.rectangle")
                                 .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(StudioTheme.textPrimary)
                                 .padding(.horizontal, 20)
                                 .padding(.vertical, 12)
-                                .background(.regularMaterial, in: Capsule())
+                                .studioFloatingCapsule(shadowRadius: 6)
                         }
                         .padding(.bottom, 120)
                     }
@@ -113,7 +115,7 @@ struct BlankNotePagesView: View {
                 }
                 .coordinateSpace(name: "blankPagesScroll")
                 .background(
-                    Color(.systemGroupedBackground)
+                    StudioTheme.canvas
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) {
                             fitPageToWindow(viewportWidth: viewportGeo.size.width)

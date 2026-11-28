@@ -72,9 +72,12 @@ struct PageManagerSheet: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Color(.systemBackground))
-
-                Divider()
+                .background(StudioTheme.surfaceBase)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(StudioTheme.border)
+                        .frame(height: 1)
+                }
 
                 Group {
                     switch selectedTab {
@@ -87,7 +90,7 @@ struct PageManagerSheet: View {
                     }
                 }
             }
-            .background(Color(.systemGroupedBackground))
+            .background(StudioTheme.canvas)
             .navigationTitle(navigationTitle)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -160,7 +163,8 @@ struct PageManagerSheet: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                .background(StudioTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(StudioTheme.border, lineWidth: 1))
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
             }
@@ -184,19 +188,19 @@ struct PageManagerSheet: View {
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10)
                                             .stroke(
-                                                isCurrent ? Color.accentColor : Color.primary.opacity(0.15),
-                                                lineWidth: isCurrent ? 3 : 1
+                                                isCurrent ? StudioTheme.accent : StudioTheme.border,
+                                                lineWidth: isCurrent ? 2.5 : 1
                                             )
                                     )
                                     .overlay(alignment: .topLeading) {
                                         if isCurrent {
                                             Text("Current")
                                                 .font(.caption2.weight(.bold))
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(StudioTheme.accentOn)
                                                 .padding(.horizontal, 7)
                                                 .padding(.vertical, 3)
-                                                .background(Color.accentColor, in: Capsule())
-                                                .shadow(color: .black.opacity(0.22), radius: 2, x: 0, y: 1)
+                                                .background(StudioTheme.accent, in: Capsule())
+                                                .shadow(color: StudioTheme.shadow, radius: 2, x: 0, y: 1)
                                                 .padding(7)
                                         }
                                     }
@@ -216,8 +220,8 @@ struct PageManagerSheet: View {
 
                                 HStack(spacing: 6) {
                                     Text("Page \(index + 1)")
-                                        .font(.caption.weight(isCurrent ? .bold : .semibold))
-                                        .foregroundStyle(isCurrent ? Color.accentColor : .primary)
+                                        .font(.caption.monospacedDigit().weight(isCurrent ? .bold : .semibold))
+                                        .foregroundStyle(isCurrent ? StudioTheme.accent : StudioTheme.textPrimary)
                                     Spacer()
                                     Button {
                                         toggleBookmark(for: pageMeta.id, pageIndex: index)
@@ -295,14 +299,7 @@ struct PageManagerSheet: View {
                                 }
                             }
                             .padding(8)
-                            .background(
-                                isCurrent ? Color.accentColor.opacity(0.14) : Color(.secondarySystemGroupedBackground),
-                                in: RoundedRectangle(cornerRadius: 14)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14)
-                                    .stroke(isCurrent ? Color.accentColor : Color.clear, lineWidth: 2)
-                            )
+                            .studioCard(cornerRadius: 14, isSelected: isCurrent)
                             .id(pageMeta.id)
                         }
                     }
@@ -377,8 +374,8 @@ struct PageManagerSheet: View {
                                                 .font(.caption2.weight(.semibold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 1.5)
-                                                .background(Color.accentColor.opacity(0.16), in: Capsule())
-                                                .foregroundStyle(Color.accentColor)
+                                                .background(StudioTheme.accentSoft, in: Capsule())
+                                                .foregroundStyle(StudioTheme.accent)
                                         }
                                     }
                                 }
@@ -389,6 +386,7 @@ struct PageManagerSheet: View {
                             }
                             .padding(.vertical, 2)
                         }
+                        .listRowBackground(StudioTheme.surfaceElevated)
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button(role: .destructive) {
                                 deleteBookmark(bookmark.id)
@@ -418,6 +416,8 @@ struct PageManagerSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(StudioTheme.canvas)
         }
     }
 
@@ -461,7 +461,8 @@ struct PageManagerSheet: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                .background(StudioTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(StudioTheme.border, lineWidth: 1))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
 
@@ -469,8 +470,11 @@ struct PageManagerSheet: View {
                 if trimmedQuery.isEmpty {
                     List(outlineNodes, children: \.optionalChildren) { node in
                         outlineRow(for: node, indentSearch: false)
+                            .listRowBackground(StudioTheme.surfaceElevated)
                     }
                     .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                    .background(StudioTheme.canvas)
                 } else {
                     let matches = PDFOutlineNode.flattened(outlineNodes, matching: trimmedQuery)
                     if matches.isEmpty {
@@ -478,8 +482,11 @@ struct PageManagerSheet: View {
                     } else {
                         List(matches) { node in
                             outlineRow(for: node, indentSearch: true)
+                                .listRowBackground(StudioTheme.surfaceElevated)
                         }
                         .listStyle(.insetGrouped)
+                        .scrollContentBackground(.hidden)
+                        .background(StudioTheme.canvas)
                     }
                 }
             }
@@ -502,7 +509,7 @@ struct PageManagerSheet: View {
                 HStack(spacing: 8) {
                     Text(node.title)
                         .font(node.level == 0 ? .subheadline.weight(.semibold) : .subheadline)
-                        .foregroundStyle(isCurrent ? Color.accentColor : .primary)
+                        .foregroundStyle(isCurrent ? StudioTheme.accent : StudioTheme.textPrimary)
                         .lineLimit(2)
                         .padding(.leading, indentSearch ? CGFloat(min(node.level, 4)) * 12 : 0)
 
@@ -514,10 +521,10 @@ struct PageManagerSheet: View {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(
-                                isCurrent ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.12),
+                                isCurrent ? StudioTheme.accentSoft : StudioTheme.surfaceWell,
                                 in: Capsule()
                             )
-                            .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
+                            .foregroundStyle(isCurrent ? StudioTheme.accent : StudioTheme.textSecondary)
                     }
                 }
                 .contentShape(Rectangle())

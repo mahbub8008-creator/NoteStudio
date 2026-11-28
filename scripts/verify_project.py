@@ -20,6 +20,7 @@ EXPECTED_FILES = [
     "NoteStudio/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json",
     "NoteStudio/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
     "NoteStudio/App/AppSettings.swift",
+    "NoteStudio/App/StudioTheme.swift",
     "NoteStudio/App/NoteStudioApp.swift",
     "NoteStudio/Models/PaperModels.swift",
     "NoteStudio/Models/OverlayModels.swift",

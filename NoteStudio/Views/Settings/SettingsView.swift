@@ -28,13 +28,15 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .listRowBackground(StudioTheme.surfaceElevated)
 
                 Section("Display") {
                     Toggle("Keep iPad Awake", isOn: $bindableSettings.keepScreenAwake)
                     Text("Prevents the screen from auto-locking while NoteStudio is open.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(StudioTheme.textSecondary)
                 }
+                .listRowBackground(StudioTheme.surfaceElevated)
 
                 Section("Apple Pencil & Ink") {
                     Toggle("Draw with Apple Pencil Only", isOn: $bindableSettings.pencilOnlyDrawing)
@@ -59,6 +61,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .listRowBackground(StudioTheme.surfaceElevated)
 
                 Section("Toolbar & Tools") {
                     Picker("Default Toolbar Dock", selection: $bindableSettings.toolbarDockPosition) {
@@ -96,6 +99,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .listRowBackground(StudioTheme.surfaceElevated)
 
                 Section("Local Backup & Files") {
                     Button {
@@ -112,9 +116,12 @@ struct SettingsView: View {
 
                     Text("Backups include all notebooks, PDFs, ink drawings, sticky notes, tape strips, folders, and tags.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(StudioTheme.textSecondary)
                 }
+                .listRowBackground(StudioTheme.surfaceElevated)
             }
+            .scrollContentBackground(.hidden)
+            .background(StudioTheme.canvas)
             .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

@@ -129,6 +129,8 @@ struct LibrarySplitView: View {
                             .buttonStyle(.borderedProminent)
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(StudioTheme.canvas)
                 } else {
                     ScrollView {
                         LazyVGrid(columns: columns, spacing: 18) {
@@ -159,18 +161,20 @@ struct LibrarySplitView: View {
                         }
                         .padding(20)
                     }
-                    .background(Color(.systemGroupedBackground))
+                    .background(StudioTheme.canvas)
                 }
             }
             .navigationTitle(navigationTitle)
+            .toolbarBackground(StudioTheme.surfaceBase, for: .navigationBar)
             .searchable(text: $searchText, prompt: "Search titles, tags, or PDF text")
             .overlay {
                 if isImporting || workspace.isImportingExternalFile {
                     ZStack {
-                        Color.black.opacity(0.25).ignoresSafeArea()
+                        Color.black.opacity(0.32).ignoresSafeArea()
                         ProgressView(workspace.isImportingExternalFile ? workspace.externalImportTitle : "Importing Document...")
+                            .foregroundStyle(StudioTheme.textPrimary)
                             .padding(24)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                            .studioFloatingSurface(cornerRadius: 16)
                     }
                 }
             }

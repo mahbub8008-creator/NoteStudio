@@ -27,7 +27,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         pdfView.displayDirection = .vertical
         pdfView.autoScales = true
         pdfView.usePageViewController(false)
-        pdfView.backgroundColor = UIColor.systemGroupedBackground
+        pdfView.backgroundColor = StudioTheme.uiCanvas
         pdfView.pageOverlayViewProvider = context.coordinator
         pdfView.isInMarkupMode = true
 

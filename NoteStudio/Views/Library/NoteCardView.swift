@@ -35,23 +35,26 @@ struct NoteCardView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                            .stroke(StudioTheme.border, lineWidth: 1)
                     )
 
                     HStack(spacing: 6) {
                         if note.kind != .blank {
                             Label(note.kind.displayName, systemImage: note.kind.iconName)
                                 .font(.caption2.weight(.semibold))
+                                .foregroundStyle(StudioTheme.textPrimary)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 4)
-                                .background(.ultraThinMaterial, in: Capsule())
+                                .background(StudioTheme.surfaceElevated, in: Capsule())
+                                .overlay(Capsule().stroke(StudioTheme.border, lineWidth: 1))
                         }
                         if note.isFavorite {
                             Image(systemName: "star.fill")
                                 .font(.caption)
                                 .foregroundStyle(.yellow)
                                 .padding(6)
-                                .background(.ultraThinMaterial, in: Circle())
+                                .background(StudioTheme.surfaceElevated, in: Circle())
+                                .overlay(Circle().stroke(StudioTheme.border, lineWidth: 1))
                         }
                     }
                     .padding(8)
@@ -60,7 +63,7 @@ struct NoteCardView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(note.title)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(StudioTheme.textPrimary)
                         .lineLimit(1)
 
                     HStack(spacing: 6) {
@@ -75,12 +78,12 @@ struct NoteCardView: View {
                         Spacer()
                         Text(note.updatedAt.formatted(date: .abbreviated, time: .omitted))
                     }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(StudioTheme.textSecondary)
                 }
             }
             .padding(10)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .studioCard(cornerRadius: 16)
         }
         .buttonStyle(.plain)
         .contextMenu {

@@ -86,30 +86,23 @@ struct CustomPencilToolbar: View {
                 HStack(spacing: 6) {
                     Image(systemName: activeToolIconName)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(StudioTheme.accent)
                     if let color = activeToolIndicatorColor {
                         Circle()
                             .fill(color)
                             .frame(width: 9, height: 9)
-                            .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 0.6))
+                            .overlay(Circle().stroke(StudioTheme.border, lineWidth: 0.8))
                     }
                     Text("Tools")
                         .font(.caption.weight(.semibold))
+                        .foregroundStyle(StudioTheme.textPrimary)
                 }
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(Color(.systemBackground).opacity(0.68), in: Capsule())
-        .overlay(
-            Capsule().stroke(
-                isDragging ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.14),
-                lineWidth: isDragging ? 1.5 : 0.8
-            )
-        )
-        .shadow(color: .black.opacity(isDragging ? 0.18 : 0.12), radius: isDragging ? 12 : 6, x: 0, y: 3)
+        .studioFloatingCapsule(isHighlighted: isDragging, shadowRadius: isDragging ? 12 : 7)
         .scaleEffect(isDragging ? 1.03 : 1.0)
         .simultaneousGesture(toolbarDragGesture)
     }
@@ -142,16 +135,7 @@ struct CustomPencilToolbar: View {
         }
         .padding(.horizontal, isVertical ? 8 : 10)
         .padding(.vertical, isVertical ? 10 : 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .background(Color(.systemBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(
-                    isDragging ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12),
-                    lineWidth: isDragging ? 1.6 : 0.8
-                )
-        )
-        .shadow(color: .black.opacity(isDragging ? 0.22 : 0.14), radius: isDragging ? 14 : 9, x: 0, y: 4)
+        .studioFloatingSurface(cornerRadius: 16, isHighlighted: isDragging, shadowRadius: isDragging ? 14 : 10)
         .scaleEffect(isDragging ? 1.02 : 1.0)
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: showsContextRow)
         .simultaneousGesture(toolbarDragGesture)
@@ -173,8 +157,8 @@ struct CustomPencilToolbar: View {
 
             if showsContextRow {
                 Rectangle()
-                    .fill(Color.primary.opacity(0.09))
-                    .frame(height: 0.75)
+                    .fill(StudioTheme.border)
+                    .frame(height: 1)
                     .padding(.horizontal, 4)
                     .transition(.opacity)
 
@@ -200,8 +184,8 @@ struct CustomPencilToolbar: View {
 
             if showsContextRow {
                 Rectangle()
-                    .fill(Color.primary.opacity(0.09))
-                    .frame(width: 0.75)
+                    .fill(StudioTheme.border)
+                    .frame(width: 1)
                     .padding(.vertical, 4)
                     .transition(.opacity)
 
@@ -216,7 +200,7 @@ struct CustomPencilToolbar: View {
     private var dragGripHandle: some View {
         Image(systemName: isVertical ? "circle.grid.3x2.fill" : "circle.grid.2x3.fill")
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(StudioTheme.textSecondary)
             .frame(width: isVertical ? 32 : 22, height: isVertical ? 22 : 32)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
@@ -243,7 +227,7 @@ struct CustomPencilToolbar: View {
 
     private func hairlineDivider(vertical: Bool) -> some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.12))
+            .fill(StudioTheme.border)
             .frame(width: vertical ? 1 : 20, height: vertical ? 20 : 1)
             .padding(.horizontal, vertical ? 2 : 0)
             .padding(.vertical, vertical ? 0 : 2)
@@ -269,11 +253,15 @@ struct CustomPencilToolbar: View {
                 Capsule()
                     .fill(Color(hex: session.penColorHex))
                     .frame(width: 12, height: 3)
-                    .overlay(Capsule().stroke(Color.primary.opacity(0.25), lineWidth: 0.5))
+                    .overlay(Capsule().stroke(StudioTheme.border, lineWidth: 0.6))
             }
             .frame(width: 31, height: 30)
-            .background(isDraw && session.activeCanvasTool == .pen ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .foregroundStyle(isDraw && session.activeCanvasTool == .pen ? Color.accentColor : .primary)
+            .background(isDraw && session.activeCanvasTool == .pen ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isDraw && session.activeCanvasTool == .pen ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
+            )
+            .foregroundStyle(isDraw && session.activeCanvasTool == .pen ? StudioTheme.accent : StudioTheme.textPrimary)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showPenPopover, arrowEdge: popoverArrowEdge) {
@@ -295,7 +283,7 @@ struct CustomPencilToolbar: View {
                     RoundedRectangle(cornerRadius: 1.5)
                         .fill(Color(hex: session.highlighterColorHex).opacity(0.95))
                         .frame(width: 13, height: 3)
-                        .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.primary.opacity(0.2), lineWidth: 0.5))
+                        .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(StudioTheme.border, lineWidth: 0.6))
                 }
                 .frame(width: 31, height: 30)
 
@@ -303,13 +291,17 @@ struct CustomPencilToolbar: View {
                     Image(systemName: "line.diagonal")
                         .font(.system(size: 7, weight: .bold))
                         .padding(1.5)
-                        .background(Color.accentColor, in: Circle())
-                        .foregroundStyle(.white)
+                        .background(StudioTheme.accent, in: Circle())
+                        .foregroundStyle(StudioTheme.accentOn)
                         .offset(x: 1, y: -1)
                 }
             }
-            .background(isDraw && session.activeCanvasTool == .highlighter ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .foregroundStyle(isDraw && session.activeCanvasTool == .highlighter ? Color.accentColor : .primary)
+            .background(isDraw && session.activeCanvasTool == .highlighter ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isDraw && session.activeCanvasTool == .highlighter ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
+            )
+            .foregroundStyle(isDraw && session.activeCanvasTool == .highlighter ? StudioTheme.accent : StudioTheme.textPrimary)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showHighlighterPopover, arrowEdge: popoverArrowEdge) {
@@ -332,13 +324,17 @@ struct CustomPencilToolbar: View {
                     Image(systemName: "arrow.uturn.left")
                         .font(.system(size: 7, weight: .bold))
                         .padding(1.5)
-                        .background(Color.accentColor, in: Circle())
-                        .foregroundStyle(.white)
+                        .background(StudioTheme.accent, in: Circle())
+                        .foregroundStyle(StudioTheme.accentOn)
                         .offset(x: 1, y: -1)
                 }
             }
-            .background(isDraw && session.activeCanvasTool == .eraser ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .foregroundStyle(isDraw && session.activeCanvasTool == .eraser ? Color.accentColor : .primary)
+            .background(isDraw && session.activeCanvasTool == .eraser ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isDraw && session.activeCanvasTool == .eraser ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
+            )
+            .foregroundStyle(isDraw && session.activeCanvasTool == .eraser ? StudioTheme.accent : StudioTheme.textPrimary)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showEraserPopover, arrowEdge: popoverArrowEdge) {
@@ -356,8 +352,12 @@ struct CustomPencilToolbar: View {
             Image(systemName: session.lassoMode.iconName)
                 .font(.system(size: 14.5, weight: .semibold))
                 .frame(width: 31, height: 30)
-                .background(isDraw && session.activeCanvasTool == .lasso ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                .foregroundStyle(isDraw && session.activeCanvasTool == .lasso ? Color.accentColor : .primary)
+                .background(isDraw && session.activeCanvasTool == .lasso ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(isDraw && session.activeCanvasTool == .lasso ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
+                )
+                .foregroundStyle(isDraw && session.activeCanvasTool == .lasso ? StudioTheme.accent : StudioTheme.textPrimary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Lasso (\(session.lassoMode.displayName))")
@@ -382,7 +382,11 @@ struct CustomPencilToolbar: View {
             }
             .frame(width: 31, height: 30)
             .background(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex).opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .foregroundStyle(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex) : .primary)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex).opacity(0.55) : Color.clear, lineWidth: 1)
+            )
+            .foregroundStyle(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex) : StudioTheme.textPrimary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Laser Pointer")
@@ -417,8 +421,12 @@ struct CustomPencilToolbar: View {
                     .frame(width: 12, height: 2.5)
             }
             .frame(width: 30, height: 30)
-            .background(session.toolMode == .tape ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .foregroundStyle(session.toolMode == .tape ? Color.accentColor : .primary)
+            .background(session.toolMode == .tape ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(session.toolMode == .tape ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
+            )
+            .foregroundStyle(session.toolMode == .tape ? StudioTheme.accent : StudioTheme.textPrimary)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showTapePopover, arrowEdge: popoverArrowEdge) {
@@ -469,10 +477,10 @@ struct CustomPencilToolbar: View {
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 26, height: 28)
                 .background(
-                    !isExpanded ? Color.accentColor.opacity(0.14) : Color.clear,
+                    !isExpanded ? StudioTheme.accentSoft : Color.clear,
                     in: RoundedRectangle(cornerRadius: 8)
                 )
-                .foregroundStyle(!isExpanded ? Color.accentColor : .secondary)
+                .foregroundStyle(!isExpanded ? StudioTheme.accent : StudioTheme.textSecondary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isExpanded ? "Hide Tool Options" : "Show Tool Options")
@@ -534,8 +542,8 @@ struct CustomPencilToolbar: View {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 14.5, weight: .semibold))
                 .frame(width: 28, height: 28)
-                .background(session.isRulerActive ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                .foregroundStyle(session.isRulerActive ? Color.accentColor : .primary)
+                .background(session.isRulerActive ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(session.isRulerActive ? StudioTheme.accent : StudioTheme.textPrimary)
         }
         .accessibilityLabel("Toolbar Utilities")
     }
@@ -888,6 +896,8 @@ struct CustomPencilToolbar: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(StudioTheme.canvas)
         .frame(width: 330, height: 540)
     }
 
@@ -967,6 +977,8 @@ struct CustomPencilToolbar: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(StudioTheme.canvas)
         .frame(width: 330, height: 470)
     }
 
@@ -1029,6 +1041,8 @@ struct CustomPencilToolbar: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(StudioTheme.canvas)
         .frame(width: 320, height: 430)
     }
 
@@ -1060,6 +1074,8 @@ struct CustomPencilToolbar: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(StudioTheme.canvas)
         .frame(width: 310, height: 260)
     }
 
@@ -1117,6 +1133,8 @@ struct CustomPencilToolbar: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(StudioTheme.canvas)
         .frame(width: 310, height: 390)
     }
 
@@ -1151,6 +1169,8 @@ struct CustomPencilToolbar: View {
                 .pickerStyle(.segmented)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(StudioTheme.canvas)
         .frame(width: 300, height: 290)
     }
 
@@ -1246,8 +1266,12 @@ struct CustomPencilToolbar: View {
             Image(systemName: systemName)
                 .font(.system(size: 14.5, weight: .semibold))
                 .frame(width: size.width, height: size.height)
-                .background(isSelected ? Color.accentColor.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                .foregroundStyle(isSelected ? Color.accentColor : .primary)
+                .background(isSelected ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(isSelected ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
+                )
+                .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.textPrimary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -1257,7 +1281,7 @@ struct CustomPencilToolbar: View {
         title: String,
         systemImage: String,
         isSelected: Bool,
-        accentColor: Color = .accentColor,
+        accentColor: Color = StudioTheme.accent,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -1269,8 +1293,11 @@ struct CustomPencilToolbar: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(isSelected ? accentColor.opacity(0.18) : Color.primary.opacity(0.06), in: Capsule())
-            .foregroundStyle(isSelected ? accentColor : .primary)
+            .background(isSelected ? accentColor.opacity(0.18) : StudioTheme.surfaceWell, in: Capsule())
+            .overlay(
+                Capsule().stroke(isSelected ? accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
+            )
+            .foregroundStyle(isSelected ? accentColor : StudioTheme.textPrimary)
         }
         .buttonStyle(.plain)
     }
@@ -1281,8 +1308,11 @@ struct CustomPencilToolbar: View {
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
-                .background(isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06), in: Capsule())
-                .foregroundStyle(isSelected ? Color.accentColor : .primary)
+                .background(isSelected ? StudioTheme.accentSoft : StudioTheme.surfaceWell, in: Capsule())
+                .overlay(
+                    Capsule().stroke(isSelected ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
+                )
+                .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.textPrimary)
         }
         .buttonStyle(.plain)
     }
@@ -1292,11 +1322,11 @@ struct CustomPencilToolbar: View {
             Circle()
                 .fill(Color(hex: hex))
                 .frame(width: 19, height: 19)
-                .overlay(Circle().stroke(Color.primary.opacity(0.22), lineWidth: 0.7))
+                .overlay(Circle().stroke(StudioTheme.border, lineWidth: 0.8))
                 .overlay {
                     if isSelected {
                         Circle()
-                            .stroke(Color.accentColor, lineWidth: 2.0)
+                            .stroke(StudioTheme.accent, lineWidth: 2.0)
                             .padding(-2.5)
                     }
                 }
@@ -1308,10 +1338,10 @@ struct CustomPencilToolbar: View {
         Button(action: action) {
             ZStack {
                 Circle()
-                    .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.clear)
+                    .fill(isSelected ? StudioTheme.accentSoft : Color.clear)
                     .frame(width: 22, height: 22)
                 Circle()
-                    .fill(isSelected ? Color.accentColor : Color.primary)
+                    .fill(isSelected ? StudioTheme.accent : StudioTheme.textPrimary)
                     .frame(width: diameter, height: diameter)
             }
         }

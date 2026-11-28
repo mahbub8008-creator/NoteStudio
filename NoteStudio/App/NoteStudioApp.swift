@@ -26,6 +26,7 @@ struct NoteStudioApp: App {
         WindowGroup {
             LibrarySplitView()
                 .environment(settings)
+                .tint(StudioTheme.accent)
                 .onAppear {
                     seedInitialLibraryIfNeeded()
                     syncIdleTimer()

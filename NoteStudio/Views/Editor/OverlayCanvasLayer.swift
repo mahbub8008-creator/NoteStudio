@@ -478,7 +478,7 @@ private struct TextBoxContentView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
+                .studioFloatingCapsule(shadowRadius: 6)
             }
 
             if box.listStyle == .checklist {

@@ -295,14 +295,15 @@ struct MultiDocumentWorkspaceView: View {
             }
             .coordinateSpace(name: "floatingWorkspace")
         }
-        .background(Color(.systemGroupedBackground))
+        .background(StudioTheme.canvas)
         .overlay {
             if workspace.isImportingExternalFile {
                 ZStack {
-                    Color.black.opacity(0.25).ignoresSafeArea()
+                    Color.black.opacity(0.32).ignoresSafeArea()
                     ProgressView(workspace.externalImportTitle)
+                        .foregroundStyle(StudioTheme.textPrimary)
                         .padding(24)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .studioFloatingSurface(cornerRadius: 16)
                 }
             }
         }
@@ -336,8 +337,12 @@ struct MultiDocumentWorkspaceView: View {
                 .padding(.vertical, 6)
             }
         }
-        .background(Color(.secondarySystemBackground))
-        .overlay(alignment: .bottom) { Divider() }
+        .background(StudioTheme.surfaceBase)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(StudioTheme.border)
+                .frame(height: 1)
+        }
     }
 
     @ViewBuilder
@@ -349,19 +354,20 @@ struct MultiDocumentWorkspaceView: View {
         HStack(spacing: 6) {
             Image(systemName: note.kind.iconName)
                 .font(.caption)
-                .foregroundStyle(isFocused ? Color.accentColor : .secondary)
+                .foregroundStyle(isFocused ? StudioTheme.accent : StudioTheme.textSecondary)
 
             if workspace.isSplitActive && (isPrimary || isSecondary) {
                 Text(isPrimary ? "L" : "R")
                     .font(.caption2.bold())
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(isFocused ? Color.accentColor : Color.secondary.opacity(0.35), in: Capsule())
-                    .foregroundStyle(.white)
+                    .background(isFocused ? StudioTheme.accent : StudioTheme.surfaceWell, in: Capsule())
+                    .foregroundStyle(isFocused ? StudioTheme.accentOn : StudioTheme.textSecondary)
             }
 
             Text(note.title)
                 .font(.caption.weight(isFocused ? .semibold : .regular))
+                .foregroundStyle(isFocused ? StudioTheme.textPrimary : StudioTheme.textSecondary)
                 .lineLimit(1)
                 .frame(maxWidth: 160)
 
@@ -372,7 +378,7 @@ struct MultiDocumentWorkspaceView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(StudioTheme.textSecondary)
                     .padding(3)
             }
             .buttonStyle(.plain)
@@ -380,12 +386,20 @@ struct MultiDocumentWorkspaceView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 9)
-                .fill(isFocused ? Color(.systemBackground) : Color(.tertiarySystemBackground))
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isFocused ? StudioTheme.surfaceElevated : StudioTheme.surfaceWell)
         )
+        .overlay(alignment: .top) {
+            if isFocused {
+                Capsule()
+                    .fill(StudioTheme.accent)
+                    .frame(height: 2)
+                    .padding(.horizontal, 8)
+            }
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 9)
-                .stroke(isFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(isFocused ? StudioTheme.accentBorder : StudioTheme.border.opacity(0.6), lineWidth: 1)
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -426,7 +440,7 @@ struct MultiDocumentWorkspaceView: View {
             } label: {
                 Image(systemName: "house")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(StudioTheme.textPrimary)
                     .frame(width: 32, height: 30)
                     .contentShape(RoundedRectangle(cornerRadius: 8))
             }
@@ -445,8 +459,9 @@ struct MultiDocumentWorkspaceView: View {
                     } label: {
                         Image(systemName: "square.grid.2x2")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(showPageManager ? StudioTheme.accent : StudioTheme.textPrimary)
                             .frame(width: 32, height: 30)
+                            .background(showPageManager ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
                             .contentShape(RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(.plain)
@@ -484,13 +499,7 @@ struct MultiDocumentWorkspaceView: View {
         content()
             .padding(.horizontal, 7)
             .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .background(Color(.systemBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.primary.opacity(0.12), lineWidth: 0.8)
-            )
-            .shadow(color: .black.opacity(0.14), radius: 9, x: 0, y: 4)
+            .studioFloatingSurface(cornerRadius: 16, shadowRadius: 9)
     }
 
     private var exportMenu: some View {
@@ -513,7 +522,7 @@ struct MultiDocumentWorkspaceView: View {
         } label: {
             Image(systemName: "square.and.arrow.up")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(StudioTheme.textPrimary)
                 .frame(width: 32, height: 30)
                 .contentShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -580,17 +589,18 @@ struct MultiDocumentWorkspaceView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(isFocused ? Color.accentColor : Color.secondary.opacity(0.3))
+                    .fill(isFocused ? StudioTheme.accent : StudioTheme.textSecondary.opacity(0.35))
                     .frame(width: 8, height: 8)
                 Image(systemName: note.kind.iconName)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(StudioTheme.textSecondary)
                 Text(note.title)
                     .font(.caption.weight(.semibold))
+                    .foregroundStyle(StudioTheme.textPrimary)
                     .lineLimit(1)
                 Text("(\(bridge.currentPageIndex + 1)/\(note.pages.count))")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(StudioTheme.textSecondary)
                 Spacer()
 
                 Menu {
@@ -604,6 +614,7 @@ struct MultiDocumentWorkspaceView: View {
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.caption)
+                        .foregroundStyle(StudioTheme.textSecondary)
                 }
 
                 if pane == .secondary {
@@ -612,14 +623,19 @@ struct MultiDocumentWorkspaceView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(StudioTheme.textSecondary)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(isFocused ? Color.accentColor.opacity(0.08) : Color(.secondarySystemBackground))
+            .background(isFocused ? StudioTheme.accentSoft : StudioTheme.surfaceBase)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(StudioTheme.border)
+                    .frame(height: 1)
+            }
             .contentShape(Rectangle())
             .onTapGesture {
                 workspace.focusedPane = pane
@@ -637,17 +653,17 @@ struct MultiDocumentWorkspaceView: View {
         }
         .overlay(
             Rectangle()
-                .stroke(isFocused ? Color.accentColor.opacity(0.35) : Color.clear, lineWidth: 2)
+                .stroke(isFocused ? StudioTheme.accent.opacity(0.55) : Color.clear, lineWidth: 2)
         )
     }
 
     private func splitDividerHandle(totalWidth: CGFloat) -> some View {
         ZStack {
             Rectangle()
-                .fill(Color(.separator))
+                .fill(StudioTheme.border)
                 .frame(width: 1)
             Capsule()
-                .fill(Color.secondary.opacity(0.45))
+                .fill(StudioTheme.textSecondary.opacity(0.45))
                 .frame(width: 4, height: 42)
         }
         .frame(width: 10)
@@ -830,9 +846,15 @@ struct DocumentPaneView: View {
             .font(.caption.bold())
         }
         .font(.caption)
+        .foregroundStyle(StudioTheme.textPrimary)
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
-        .background(Color(.tertiarySystemBackground))
+        .background(StudioTheme.surfaceBase)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(StudioTheme.border)
+                .frame(height: 1)
+        }
     }
 
     private func wireBridge() {

@@ -18,7 +18,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     private let marqueeLayer = CAShapeLayer()
     private let selectionLayer = CAShapeLayer()
     private let resizeHandleView = UIView()
-    private let actionBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+    private let actionBar = UIView()
     private let colorRow = UIStackView()
     private var isColorPickerExpanded = false
 
@@ -48,22 +48,18 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     }
 
     private func setupVisuals() {
-        marqueeLayer.fillColor = UIColor.systemBlue.withAlphaComponent(0.10).cgColor
-        marqueeLayer.strokeColor = UIColor.systemBlue.cgColor
         marqueeLayer.lineWidth = 1.6
         marqueeLayer.lineDashPattern = [5, 4]
         marqueeLayer.isHidden = true
         layer.addSublayer(marqueeLayer)
 
-        selectionLayer.fillColor = UIColor.systemBlue.withAlphaComponent(0.05).cgColor
-        selectionLayer.strokeColor = UIColor.systemBlue.cgColor
         selectionLayer.lineWidth = 1.8
         selectionLayer.lineDashPattern = [6, 4]
         selectionLayer.isHidden = true
         layer.addSublayer(selectionLayer)
 
         resizeHandleView.frame = CGRect(x: 0, y: 0, width: 18, height: 18)
-        resizeHandleView.backgroundColor = .systemBlue
+        resizeHandleView.backgroundColor = StudioTheme.uiAccent
         resizeHandleView.layer.cornerRadius = 9
         resizeHandleView.layer.borderColor = UIColor.white.cgColor
         resizeHandleView.layer.borderWidth = 2.2
@@ -74,10 +70,12 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         resizeHandleView.isUserInteractionEnabled = false
         addSubview(resizeHandleView)
 
+        actionBar.backgroundColor = StudioTheme.uiSurfaceElevated
         actionBar.layer.cornerRadius = 16
-        actionBar.clipsToBounds = true
-        actionBar.layer.borderColor = UIColor.label.withAlphaComponent(0.12).cgColor
-        actionBar.layer.borderWidth = 0.8
+        actionBar.layer.borderWidth = 1.0
+        actionBar.layer.shadowOpacity = 1.0
+        actionBar.layer.shadowRadius = 8
+        actionBar.layer.shadowOffset = CGSize(width: 0, height: 3)
         actionBar.isHidden = true
 
         let mainStack = UIStackView()
@@ -91,10 +89,10 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         buttonsRow.spacing = 6
         buttonsRow.alignment = .center
 
-        let colorBtn = makeBarButton(systemName: "paintpalette", tint: .label, action: #selector(handleToggleColors))
-        let dupBtn = makeBarButton(systemName: "plus.square.on.square", tint: .label, action: #selector(handleDuplicate))
+        let colorBtn = makeBarButton(systemName: "paintpalette", tint: StudioTheme.uiTextPrimary, action: #selector(handleToggleColors))
+        let dupBtn = makeBarButton(systemName: "plus.square.on.square", tint: StudioTheme.uiTextPrimary, action: #selector(handleDuplicate))
         let delBtn = makeBarButton(systemName: "trash", tint: .systemRed, action: #selector(handleDelete))
-        let doneBtn = makeBarButton(systemName: "xmark.circle.fill", tint: .secondaryLabel, action: #selector(handleDone))
+        let doneBtn = makeBarButton(systemName: "xmark.circle.fill", tint: StudioTheme.uiTextSecondary, action: #selector(handleDone))
 
         buttonsRow.addArrangedSubview(colorBtn)
         buttonsRow.addArrangedSubview(dupBtn)
@@ -112,7 +110,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
             swatch.backgroundColor = UIColor(hex: hex)
             swatch.layer.cornerRadius = 10
             swatch.layer.borderWidth = 1
-            swatch.layer.borderColor = UIColor.label.withAlphaComponent(0.25).cgColor
+            swatch.layer.borderColor = StudioTheme.uiBorder.cgColor
             swatch.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
                 swatch.widthAnchor.constraint(equalToConstant: 20),
@@ -125,7 +123,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         let customColorBtn = UIButton(type: .system)
         let customConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
         customColorBtn.setImage(UIImage(systemName: "plus.circle.fill", withConfiguration: customConfig), for: .normal)
-        customColorBtn.tintColor = .systemBlue
+        customColorBtn.tintColor = StudioTheme.uiAccent
         customColorBtn.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             customColorBtn.widthAnchor.constraint(equalToConstant: 22),
@@ -137,15 +135,32 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         mainStack.addArrangedSubview(buttonsRow)
         mainStack.addArrangedSubview(colorRow)
 
-        actionBar.contentView.addSubview(mainStack)
+        actionBar.addSubview(mainStack)
         NSLayoutConstraint.activate([
-            mainStack.topAnchor.constraint(equalTo: actionBar.contentView.topAnchor, constant: 6),
-            mainStack.bottomAnchor.constraint(equalTo: actionBar.contentView.bottomAnchor, constant: -6),
-            mainStack.leadingAnchor.constraint(equalTo: actionBar.contentView.leadingAnchor, constant: 10),
-            mainStack.trailingAnchor.constraint(equalTo: actionBar.contentView.trailingAnchor, constant: -10)
+            mainStack.topAnchor.constraint(equalTo: actionBar.topAnchor, constant: 6),
+            mainStack.bottomAnchor.constraint(equalTo: actionBar.bottomAnchor, constant: -6),
+            mainStack.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: 10),
+            mainStack.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -10)
         ])
 
         addSubview(actionBar)
+        updateThemeColors()
+    }
+
+    private func updateThemeColors() {
+        let resolvedAccent = StudioTheme.uiAccent.resolvedColor(with: traitCollection)
+        let resolvedBorder = StudioTheme.uiBorder.resolvedColor(with: traitCollection)
+        let resolvedShadow = StudioTheme.uiShadow.resolvedColor(with: traitCollection)
+
+        marqueeLayer.fillColor = resolvedAccent.withAlphaComponent(0.10).cgColor
+        marqueeLayer.strokeColor = resolvedAccent.cgColor
+        selectionLayer.fillColor = resolvedAccent.withAlphaComponent(0.05).cgColor
+        selectionLayer.strokeColor = resolvedAccent.cgColor
+        actionBar.layer.borderColor = resolvedBorder.cgColor
+        actionBar.layer.shadowColor = resolvedShadow.cgColor
+        for swatch in colorRow.arrangedSubviews where swatch.layer.cornerRadius == 10 {
+            swatch.layer.borderColor = resolvedBorder.cgColor
+        }
     }
 
     private func makeBarButton(systemName: String, tint: UIColor, action: Selector) -> UIButton {
@@ -195,6 +210,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        updateThemeColors()
         layoutSelectionChrome()
     }
 
