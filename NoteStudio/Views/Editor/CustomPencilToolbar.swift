@@ -21,6 +21,7 @@ struct CustomPencilToolbar: View {
     @State private var showLassoPopover = false
     @State private var showLaserPopover = false
     @State private var showTapePopover = false
+    @State private var showToolbarSizePopover = false
 
     private let penColors = ["#111827", "#2563EB", "#DC2626", "#16A34A", "#9333EA", "#EA580C", "#0D9488", "#FFFFFF"]
     private let highlighterColors = ["#FFE600", "#5EEB87", "#5AC8FA", "#FF7EB6", "#FFAD42", "#C084FC"]
@@ -54,6 +55,10 @@ struct CustomPencilToolbar: View {
         hasContextRow && settings.toolbarContextRowExpanded
     }
 
+    private var s: CGFloat {
+        CGFloat(AppSettings.clampedToolbarScale(settings.toolbarScale))
+    }
+
     var body: some View {
         if isCollapsed {
             collapsedPill
@@ -75,7 +80,7 @@ struct CustomPencilToolbar: View {
     // MARK: - Collapsed Mini Pill
 
     private var collapsedPill: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8 * s) {
             dragGripHandle
             Button {
                 guard !isDragging else { return }
@@ -83,25 +88,25 @@ struct CustomPencilToolbar: View {
                     isCollapsed = false
                 }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 6 * s) {
                     Image(systemName: activeToolIconName)
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12 * s, weight: .semibold))
                         .foregroundStyle(StudioTheme.accent)
                     if let color = activeToolIndicatorColor {
                         Circle()
                             .fill(color)
-                            .frame(width: 9, height: 9)
+                            .frame(width: 9 * s, height: 9 * s)
                             .overlay(Circle().stroke(StudioTheme.border, lineWidth: 0.8))
                     }
                     Text("Tools")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12 * s, weight: .semibold))
                         .foregroundStyle(StudioTheme.textPrimary)
                 }
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12 * s)
+        .padding(.vertical, 8 * s)
         .studioFloatingCapsule(isHighlighted: isDragging, shadowRadius: isDragging ? 12 : 7)
         .scaleEffect(isDragging ? 1.03 : 1.0)
         .simultaneousGesture(toolbarDragGesture)
@@ -112,7 +117,7 @@ struct CustomPencilToolbar: View {
     private var expandedBar: some View {
         Group {
             if isVertical {
-                if maxAvailableSize.height >= 440 {
+                if maxAvailableSize.height >= 440 * s {
                     verticalPillBody
                         .fixedSize()
                 } else {
@@ -122,7 +127,7 @@ struct CustomPencilToolbar: View {
                     .frame(maxHeight: maxAvailableSize.height)
                 }
             } else {
-                if maxAvailableSize.width >= 420 {
+                if maxAvailableSize.width >= 420 * s {
                     horizontalPillBody
                         .fixedSize()
                 } else {
@@ -133,17 +138,17 @@ struct CustomPencilToolbar: View {
                 }
             }
         }
-        .padding(.horizontal, isVertical ? 8 : 10)
-        .padding(.vertical, isVertical ? 10 : 6)
-        .studioFloatingSurface(cornerRadius: 16, isHighlighted: isDragging, shadowRadius: isDragging ? 14 : 10)
+        .padding(.horizontal, (isVertical ? 8 : 10) * s)
+        .padding(.vertical, (isVertical ? 10 : 6) * s)
+        .studioFloatingSurface(cornerRadius: 16 * s, isHighlighted: isDragging, shadowRadius: isDragging ? 14 : 10)
         .scaleEffect(isDragging ? 1.02 : 1.0)
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: showsContextRow)
         .simultaneousGesture(toolbarDragGesture)
     }
 
     private var horizontalPillBody: some View {
-        VStack(alignment: .center, spacing: 6) {
-            HStack(spacing: 3) {
+        VStack(alignment: .center, spacing: 6 * s) {
+            HStack(spacing: 3 * s) {
                 dragGripHandle
                 drawingToolsRow
                 overlayToolsRow
@@ -159,7 +164,7 @@ struct CustomPencilToolbar: View {
                 Rectangle()
                     .fill(StudioTheme.border)
                     .frame(height: 1)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 4 * s)
                     .transition(.opacity)
 
                 horizontalContextRow
@@ -169,8 +174,8 @@ struct CustomPencilToolbar: View {
     }
 
     private var verticalPillBody: some View {
-        HStack(alignment: .center, spacing: 6) {
-            VStack(spacing: 3) {
+        HStack(alignment: .center, spacing: 6 * s) {
+            VStack(spacing: 3 * s) {
                 dragGripHandle
                 drawingToolsRow
                 overlayToolsRow
@@ -186,7 +191,7 @@ struct CustomPencilToolbar: View {
                 Rectangle()
                     .fill(StudioTheme.border)
                     .frame(width: 1)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 4 * s)
                     .transition(.opacity)
 
                 verticalContextColumn
@@ -199,9 +204,9 @@ struct CustomPencilToolbar: View {
 
     private var dragGripHandle: some View {
         Image(systemName: isVertical ? "circle.grid.3x2.fill" : "circle.grid.2x3.fill")
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 11 * s, weight: .semibold))
             .foregroundStyle(StudioTheme.textSecondary)
-            .frame(width: isVertical ? 30 : 22, height: isVertical ? 22 : 30)
+            .frame(width: (isVertical ? 30 : 22) * s, height: (isVertical ? 22 : 30) * s)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
                 withAnimation(.spring(duration: 0.25)) {
@@ -228,9 +233,9 @@ struct CustomPencilToolbar: View {
     private func hairlineDivider(vertical: Bool) -> some View {
         Rectangle()
             .fill(StudioTheme.border)
-            .frame(width: vertical ? 1 : 20, height: vertical ? 20 : 1)
-            .padding(.horizontal, vertical ? 2 : 0)
-            .padding(.vertical, vertical ? 0 : 2)
+            .frame(width: vertical ? 1 : 20 * s, height: vertical ? 20 * s : 1)
+            .padding(.horizontal, vertical ? 2 * s : 0)
+            .padding(.vertical, vertical ? 0 : 2 * s)
     }
 
     // MARK: - Row 1: Primary Tools, Undo/Redo, More Menu
@@ -247,18 +252,18 @@ struct CustomPencilToolbar: View {
                 session.selectCanvasTool(.pen)
             }
         } label: {
-            VStack(spacing: 1.5) {
+            VStack(spacing: 1.5 * s) {
                 Image(systemName: session.penStyle.iconName)
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.system(size: 14.5 * s, weight: .semibold))
                 Capsule()
                     .fill(Color(hex: session.penColorHex))
-                    .frame(width: 12, height: 3)
+                    .frame(width: 12 * s, height: 3 * s)
                     .overlay(Capsule().stroke(StudioTheme.border, lineWidth: 0.6))
             }
-            .frame(width: 31, height: 30)
-            .background(isDraw && session.activeCanvasTool == .pen ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .frame(width: 31 * s, height: 30 * s)
+            .background(isDraw && session.activeCanvasTool == .pen ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 8 * s)
                     .stroke(isDraw && session.activeCanvasTool == .pen ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
             )
             .foregroundStyle(isDraw && session.activeCanvasTool == .pen ? StudioTheme.accent : StudioTheme.textPrimary)
@@ -277,28 +282,28 @@ struct CustomPencilToolbar: View {
             }
         } label: {
             ZStack(alignment: .topTrailing) {
-                VStack(spacing: 1.5) {
+                VStack(spacing: 1.5 * s) {
                     Image(systemName: "highlighter")
-                        .font(.system(size: 14.5, weight: .semibold))
-                    RoundedRectangle(cornerRadius: 1.5)
+                        .font(.system(size: 14.5 * s, weight: .semibold))
+                    RoundedRectangle(cornerRadius: 1.5 * s)
                         .fill(Color(hex: session.highlighterColorHex).opacity(0.95))
-                        .frame(width: 13, height: 3)
-                        .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(StudioTheme.border, lineWidth: 0.6))
+                        .frame(width: 13 * s, height: 3 * s)
+                        .overlay(RoundedRectangle(cornerRadius: 1.5 * s).stroke(StudioTheme.border, lineWidth: 0.6))
                 }
-                .frame(width: 31, height: 30)
+                .frame(width: 31 * s, height: 30 * s)
 
                 if session.highlighterStraightLineMode {
                     Image(systemName: "line.diagonal")
-                        .font(.system(size: 7, weight: .bold))
-                        .padding(1.5)
+                        .font(.system(size: 7 * s, weight: .bold))
+                        .padding(1.5 * s)
                         .background(StudioTheme.accent, in: Circle())
                         .foregroundStyle(StudioTheme.accentOn)
-                        .offset(x: 1, y: -1)
+                        .offset(x: 1 * s, y: -1 * s)
                 }
             }
-            .background(isDraw && session.activeCanvasTool == .highlighter ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .background(isDraw && session.activeCanvasTool == .highlighter ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 8 * s)
                     .stroke(isDraw && session.activeCanvasTool == .highlighter ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
             )
             .foregroundStyle(isDraw && session.activeCanvasTool == .highlighter ? StudioTheme.accent : StudioTheme.textPrimary)
@@ -318,20 +323,20 @@ struct CustomPencilToolbar: View {
         } label: {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: session.eraserStyle == .vector ? "eraser.fill" : "eraser.line.dashed")
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .frame(width: 31, height: 30)
+                    .font(.system(size: 14.5 * s, weight: .semibold))
+                    .frame(width: 31 * s, height: 30 * s)
                 if settings.autoDeselectEraser {
                     Image(systemName: "arrow.uturn.left")
-                        .font(.system(size: 7, weight: .bold))
-                        .padding(1.5)
+                        .font(.system(size: 7 * s, weight: .bold))
+                        .padding(1.5 * s)
                         .background(StudioTheme.accent, in: Circle())
                         .foregroundStyle(StudioTheme.accentOn)
-                        .offset(x: 1, y: -1)
+                        .offset(x: 1 * s, y: -1 * s)
                 }
             }
-            .background(isDraw && session.activeCanvasTool == .eraser ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .background(isDraw && session.activeCanvasTool == .eraser ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 8 * s)
                     .stroke(isDraw && session.activeCanvasTool == .eraser ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
             )
             .foregroundStyle(isDraw && session.activeCanvasTool == .eraser ? StudioTheme.accent : StudioTheme.textPrimary)
@@ -350,11 +355,11 @@ struct CustomPencilToolbar: View {
             }
         } label: {
             Image(systemName: session.lassoMode.iconName)
-                .font(.system(size: 14.5, weight: .semibold))
-                .frame(width: 31, height: 30)
-                .background(isDraw && session.activeCanvasTool == .lasso ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .font(.system(size: 14.5 * s, weight: .semibold))
+                .frame(width: 31 * s, height: 30 * s)
+                .background(isDraw && session.activeCanvasTool == .lasso ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: 8 * s)
                         .stroke(isDraw && session.activeCanvasTool == .lasso ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
                 )
                 .foregroundStyle(isDraw && session.activeCanvasTool == .lasso ? StudioTheme.accent : StudioTheme.textPrimary)
@@ -373,17 +378,17 @@ struct CustomPencilToolbar: View {
                 session.selectCanvasTool(.laser)
             }
         } label: {
-            VStack(spacing: 1.5) {
+            VStack(spacing: 1.5 * s) {
                 Image(systemName: "laser.burst")
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.system(size: 14.5 * s, weight: .semibold))
                 Circle()
                     .fill(Color(hex: session.laserColorHex))
-                    .frame(width: 5, height: 5)
+                    .frame(width: 5 * s, height: 5 * s)
             }
-            .frame(width: 31, height: 30)
-            .background(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex).opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .frame(width: 31 * s, height: 30 * s)
+            .background(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex).opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 8 * s)
                     .stroke(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex).opacity(0.55) : Color.clear, lineWidth: 1)
             )
             .foregroundStyle(isDraw && session.activeCanvasTool == .laser ? Color(hex: session.laserColorHex) : StudioTheme.textPrimary)
@@ -413,17 +418,17 @@ struct CustomPencilToolbar: View {
                 session.selectMode(.tape)
             }
         } label: {
-            VStack(spacing: 1.5) {
+            VStack(spacing: 1.5 * s) {
                 Image(systemName: "rectangle.fill")
-                    .font(.system(size: 13.5, weight: .semibold))
-                RoundedRectangle(cornerRadius: 1)
+                    .font(.system(size: 13.5 * s, weight: .semibold))
+                RoundedRectangle(cornerRadius: 1 * s)
                     .fill(Color(hex: session.tapeColorHex))
-                    .frame(width: 12, height: 2.5)
+                    .frame(width: 12 * s, height: 2.5 * s)
             }
-            .frame(width: 30, height: 30)
-            .background(session.toolMode == .tape ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .frame(width: 30 * s, height: 30 * s)
+            .background(session.toolMode == .tape ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 8 * s)
                     .stroke(session.toolMode == .tape ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
             )
             .foregroundStyle(session.toolMode == .tape ? StudioTheme.accent : StudioTheme.textPrimary)
@@ -474,11 +479,11 @@ struct CustomPencilToolbar: View {
             }
         } label: {
             Image(systemName: iconName)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 26, height: 28)
+                .font(.system(size: 12 * s, weight: .semibold))
+                .frame(width: 26 * s, height: 28 * s)
                 .background(
                     !isExpanded ? StudioTheme.accentSoft : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 8)
+                    in: RoundedRectangle(cornerRadius: 8 * s)
                 )
                 .foregroundStyle(!isExpanded ? StudioTheme.accent : StudioTheme.textSecondary)
         }
@@ -522,6 +527,26 @@ struct CustomPencilToolbar: View {
                 Label("Collapse Toolbar", systemImage: "arrow.down.right.and.arrow.up.left")
             }
 
+            Menu("Toolbar Size") {
+                ForEach([("Small", 1.0), ("Default", 1.2), ("Large", 1.4), ("Extra Large", 1.6)], id: \.0) { preset in
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            settings.toolbarScale = preset.1
+                        }
+                    } label: {
+                        Label(
+                            preset.0,
+                            systemImage: abs(settings.toolbarScale - preset.1) < 0.025 ? "checkmark" : "textformat.size"
+                        )
+                    }
+                }
+                Button {
+                    showToolbarSizePopover = true
+                } label: {
+                    Label("Custom Size…", systemImage: "slider.horizontal.3")
+                }
+            }
+
             Divider()
 
             Menu("Dock Position") {
@@ -540,21 +565,24 @@ struct CustomPencilToolbar: View {
             }
         } label: {
             Image(systemName: "ellipsis.circle")
-                .font(.system(size: 14.5, weight: .semibold))
-                .frame(width: 28, height: 28)
-                .background(session.isRulerActive ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .font(.system(size: 14.5 * s, weight: .semibold))
+                .frame(width: 28 * s, height: 28 * s)
+                .background(session.isRulerActive ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
                 .foregroundStyle(session.isRulerActive ? StudioTheme.accent : StudioTheme.textPrimary)
         }
         .accessibilityLabel("Toolbar Utilities")
+        .popover(isPresented: $showToolbarSizePopover, arrowEdge: popoverArrowEdge) {
+            toolbarSizePopover
+        }
     }
 
     // MARK: - Row 2: Compact Context Quick-Pick Row (Horizontal & Vertical)
 
     @ViewBuilder
     private var horizontalContextRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8 * s) {
             if session.toolMode == .tape {
-                HStack(spacing: 7) {
+                HStack(spacing: 7 * s) {
                     ForEach(tapeColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.tapeColorHex == hex) {
                             session.tapeColorHex = hex
@@ -566,7 +594,7 @@ struct CustomPencilToolbar: View {
                     )
                 }
                 hairlineDivider(vertical: true)
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * s) {
                     ForEach(TapePattern.allCases) { p in
                         compactChip(p.displayName, isSelected: session.tapePattern == p) {
                             session.tapePattern = p
@@ -574,7 +602,7 @@ struct CustomPencilToolbar: View {
                     }
                 }
             } else if session.activeCanvasTool == .highlighter {
-                HStack(spacing: 7) {
+                HStack(spacing: 7 * s) {
                     ForEach(highlighterColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.highlighterColorHex == hex) {
                             session.highlighterColorHex = hex
@@ -586,7 +614,7 @@ struct CustomPencilToolbar: View {
                     )
                 }
                 hairlineDivider(vertical: true)
-                HStack(spacing: 5) {
+                HStack(spacing: 5 * s) {
                     ForEach(highlighterWidths, id: \.self) { w in
                         sizeDot(diameter: max(5, w * 0.38), isSelected: abs(session.highlighterWidth - w) < 2.5) {
                             session.highlighterWidth = w
@@ -610,7 +638,7 @@ struct CustomPencilToolbar: View {
                     }
                 }
             } else if session.activeCanvasTool == .laser {
-                HStack(spacing: 7) {
+                HStack(spacing: 7 * s) {
                     ForEach(laserColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.laserColorHex == hex) {
                             session.laserColorHex = hex
@@ -622,7 +650,7 @@ struct CustomPencilToolbar: View {
                     )
                 }
                 hairlineDivider(vertical: true)
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * s) {
                     ForEach(LaserPointerStyle.allCases) { style in
                         compactPillButton(
                             title: style.displayName,
@@ -635,7 +663,7 @@ struct CustomPencilToolbar: View {
                     }
                 }
             } else if session.activeCanvasTool == .lasso {
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * s) {
                     ForEach(LassoMode.allCases) { mode in
                         compactPillButton(
                             title: mode.displayName,
@@ -648,7 +676,7 @@ struct CustomPencilToolbar: View {
                 }
                 if session.lassoMode == .box {
                     hairlineDivider(vertical: true)
-                    HStack(spacing: 4) {
+                    HStack(spacing: 4 * s) {
                         compactChip("Ink", isSelected: session.lassoIncludeInk) {
                             session.lassoIncludeInk.toggle()
                         }
@@ -658,7 +686,7 @@ struct CustomPencilToolbar: View {
                     }
                 }
             } else if session.activeCanvasTool == .eraser {
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * s) {
                     compactChip("Whole", isSelected: session.eraserStyle == .vector) {
                         session.eraserStyle = .vector
                     }
@@ -667,7 +695,7 @@ struct CustomPencilToolbar: View {
                     }
                 }
                 hairlineDivider(vertical: true)
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * s) {
                     ForEach(eraserWidths, id: \.self) { w in
                         sizeDot(diameter: max(5, min(14, w * 0.32)), isSelected: abs(session.eraserWidth - w) < 5.0) {
                             session.eraserWidth = w
@@ -675,7 +703,7 @@ struct CustomPencilToolbar: View {
                     }
                 }
                 hairlineDivider(vertical: true)
-                HStack(spacing: 3) {
+                HStack(spacing: 3 * s) {
                     ForEach(EraserTarget.allCases) { target in
                         compactChip(target == .highlighterOnly ? "HL" : (target == .inkOnly ? "Ink" : "All"), isSelected: session.eraserTarget == target) {
                             session.eraserTarget = target
@@ -684,7 +712,7 @@ struct CustomPencilToolbar: View {
                 }
             } else {
                 // Pen (default draw)
-                HStack(spacing: 7) {
+                HStack(spacing: 7 * s) {
                     ForEach(penColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.penColorHex == hex) {
                             session.penColorHex = hex
@@ -696,7 +724,7 @@ struct CustomPencilToolbar: View {
                     )
                 }
                 hairlineDivider(vertical: true)
-                HStack(spacing: 5) {
+                HStack(spacing: 5 * s) {
                     ForEach(penWidths, id: \.self) { w in
                         sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.penWidth - w) < 0.8) {
                             session.penWidth = w
@@ -713,13 +741,13 @@ struct CustomPencilToolbar: View {
                 }
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.bottom, 1)
+        .padding(.horizontal, 4 * s)
+        .padding(.bottom, 1 * s)
     }
 
     @ViewBuilder
     private var verticalContextColumn: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 7 * s) {
             if session.toolMode == .tape {
                 ForEach(tapeColors.prefix(4), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.tapeColorHex == hex) {
@@ -827,7 +855,7 @@ struct CustomPencilToolbar: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 2 * s)
     }
 
     // MARK: - Popovers
@@ -1179,6 +1207,27 @@ struct CustomPencilToolbar: View {
         .frame(width: 300, height: 290)
     }
 
+    private var toolbarSizePopover: some View {
+        @Bindable var bindableSettings = settings
+        return Form {
+            Section("Toolbar Size") {
+                HStack {
+                    Text("Size")
+                    Spacer()
+                    Text("\(Int((settings.toolbarScale * 100).rounded()))%")
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $bindableSettings.toolbarScale, in: AppSettings.toolbarScaleRange, step: 0.05)
+                Button("Reset to Default") {
+                    settings.toolbarScale = AppSettings.defaultToolbarScale
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(StudioTheme.canvas)
+        .frame(width: 300, height: 220)
+    }
+
     // MARK: - Small UI Atoms
 
     private func customColorBinding(
@@ -1205,8 +1254,8 @@ struct CustomPencilToolbar: View {
             supportsOpacity: false
         )
         .labelsHidden()
-        .scaleEffect(0.84)
-        .frame(width: 24, height: 24)
+        .scaleEffect(0.84 * s)
+        .frame(width: 24 * s, height: 24 * s)
         .accessibilityLabel("Custom Color Picker")
     }
 
@@ -1269,11 +1318,11 @@ struct CustomPencilToolbar: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 14.5, weight: .semibold))
-                .frame(width: size.width, height: size.height)
-                .background(isSelected ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .font(.system(size: 14.5 * s, weight: .semibold))
+                .frame(width: size.width * s, height: size.height * s)
+                .background(isSelected ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: 8 * s)
                         .stroke(isSelected ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
                 )
                 .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.textPrimary)
@@ -1290,14 +1339,14 @@ struct CustomPencilToolbar: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: 4 * s) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11 * s, weight: .semibold))
                 Text(title)
-                    .font(.caption2.weight(.semibold))
+                    .font(.system(size: 11 * s, weight: .semibold))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 8 * s)
+            .padding(.vertical, 4 * s)
             .background(isSelected ? accentColor.opacity(0.18) : StudioTheme.surfaceWell, in: Capsule())
             .overlay(
                 Capsule().stroke(isSelected ? accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
@@ -1310,9 +1359,9 @@ struct CustomPencilToolbar: View {
     private func compactChip(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption2.weight(.semibold))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
+                .font(.system(size: 11 * s, weight: .semibold))
+                .padding(.horizontal, 7 * s)
+                .padding(.vertical, 4 * s)
                 .background(isSelected ? StudioTheme.accentSoft : StudioTheme.surfaceWell, in: Capsule())
                 .overlay(
                     Capsule().stroke(isSelected ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
@@ -1326,13 +1375,13 @@ struct CustomPencilToolbar: View {
         Button(action: action) {
             Circle()
                 .fill(Color(hex: hex))
-                .frame(width: 19, height: 19)
+                .frame(width: 19 * s, height: 19 * s)
                 .overlay(Circle().stroke(StudioTheme.border, lineWidth: 0.8))
                 .overlay {
                     if isSelected {
                         Circle()
                             .stroke(StudioTheme.accent, lineWidth: 2.0)
-                            .padding(-2.5)
+                            .padding(-2.5 * s)
                     }
                 }
         }
@@ -1344,10 +1393,10 @@ struct CustomPencilToolbar: View {
             ZStack {
                 Circle()
                     .fill(isSelected ? StudioTheme.accentSoft : Color.clear)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 22 * s, height: 22 * s)
                 Circle()
                     .fill(isSelected ? StudioTheme.accent : StudioTheme.textPrimary)
-                    .frame(width: diameter, height: diameter)
+                    .frame(width: diameter * s, height: diameter * s)
             }
         }
         .buttonStyle(.plain)

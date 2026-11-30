@@ -59,6 +59,18 @@ final class AppSettings {
         didSet { defaults.set(toolbarFloatingY, forKey: Keys.toolbarFloatingY) }
     }
 
+    var toolbarScale: Double {
+        didSet { defaults.set(toolbarScale, forKey: Keys.toolbarScale) }
+    }
+
+    static let toolbarScaleRange: ClosedRange<Double> = 0.8...1.6
+    static let defaultToolbarScale: Double = 1.2
+
+    static func clampedToolbarScale(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultToolbarScale }
+        return min(max(value, toolbarScaleRange.lowerBound), toolbarScaleRange.upperBound)
+    }
+
     var highlighterTipStyle: HighlightTipStyle {
         didSet { defaults.set(highlighterTipStyle.rawValue, forKey: Keys.highlighterTipStyle) }
     }
@@ -121,6 +133,7 @@ final class AppSettings {
         static let toolbarDockPosition = "settings.toolbarDockPosition"
         static let toolbarFloatingX = "settings.toolbarFloatingX"
         static let toolbarFloatingY = "settings.toolbarFloatingY"
+        static let toolbarScale = "settings.toolbarScale"
         static let highlighterTipStyle = "settings.highlighterTipStyle"
         static let highlighterStraightLineMode = "settings.highlighterStraightLineMode"
         static let eraserTarget = "settings.eraserTarget"
@@ -246,6 +259,12 @@ final class AppSettings {
 
         self.keepScreenAwake = defaults.bool(forKey: Keys.keepScreenAwake)
         self.hideStatusBar = defaults.bool(forKey: Keys.hideStatusBar)
+
+        if defaults.object(forKey: Keys.toolbarScale) == nil {
+            self.toolbarScale = AppSettings.defaultToolbarScale
+        } else {
+            self.toolbarScale = AppSettings.clampedToolbarScale(defaults.double(forKey: Keys.toolbarScale))
+        }
 
         if !defaults.bool(forKey: Keys.didAlignTopToolbarRowV1) {
             defaults.set(true, forKey: Keys.didAlignTopToolbarRowV1)

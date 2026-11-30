@@ -465,4 +465,19 @@ final class WorkspaceAndToolbarTests: XCTestCase {
             .allow
         )
     }
+
+    func testToolbarScalePersistenceAndClamping() {
+        let settings = AppSettings.shared
+        let initial = settings.toolbarScale
+        defer { settings.toolbarScale = initial }
+
+        settings.toolbarScale = 1.4
+        XCTAssertEqual(UserDefaults.standard.double(forKey: "settings.toolbarScale"), 1.4, accuracy: 0.0001)
+
+        XCTAssertEqual(AppSettings.clampedToolbarScale(0.5), 0.8, accuracy: 0.0001)
+        XCTAssertEqual(AppSettings.clampedToolbarScale(2.0), 1.6, accuracy: 0.0001)
+        XCTAssertEqual(AppSettings.clampedToolbarScale(1.2), 1.2, accuracy: 0.0001)
+        XCTAssertEqual(AppSettings.clampedToolbarScale(.nan), AppSettings.defaultToolbarScale, accuracy: 0.0001)
+        XCTAssertGreaterThan(AppSettings.defaultToolbarScale, 1.0)
+    }
 }

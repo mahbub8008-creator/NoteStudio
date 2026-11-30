@@ -75,6 +75,14 @@ struct SettingsView: View {
                             Label(pos.displayName, systemImage: pos.iconName).tag(pos)
                         }
                     }
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Toolbar Size")
+                            Spacer()
+                            Text("\(Int((settings.toolbarScale * 100).rounded()))%").foregroundStyle(.secondary)
+                        }
+                        Slider(value: $bindableSettings.toolbarScale, in: AppSettings.toolbarScaleRange, step: 0.05)
+                    }
                     Picker("Highlighter Tip", selection: $bindableSettings.highlighterTipStyle) {
                         ForEach(HighlightTipStyle.allCases) { tip in
                             Label(tip.displayName, systemImage: tip.iconName).tag(tip)
