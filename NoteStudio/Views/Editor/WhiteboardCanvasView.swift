@@ -136,6 +136,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         doubleTap.delegate = context.coordinator
         scroll.addGestureRecognizer(doubleTap)
         context.coordinator.doubleTapGesture = doubleTap
+        ThumbRejectionGestureRecognizer.installIfNeeded(on: scroll)
 
         pageView.onDrawingChanged = { [weak coordinator = context.coordinator] drawing in
             try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
@@ -283,6 +284,9 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
             if gestureRecognizer === doubleTapGesture || otherGestureRecognizer === doubleTapGesture {
+                if gestureRecognizer is ThumbRejectionGestureRecognizer || otherGestureRecognizer is ThumbRejectionGestureRecognizer {
+                    return false
+                }
                 return true
             }
             return false

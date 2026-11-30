@@ -57,12 +57,21 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         pdfView.addGestureRecognizer(doubleTap)
         context.coordinator.doubleTapGesture = doubleTap
 
+        ThumbRejectionGestureRecognizer.installIfNeeded(on: pdfView)
+        context.coordinator.attachScrollLockIfNeeded(to: pdfView)
+
         loadDocumentAsync(into: pdfView, coordinator: context.coordinator)
 
         NotificationCenter.default.addObserver(
             context.coordinator,
             selector: #selector(Coordinator.handlePageChanged(_:)),
             name: .PDFViewPageChanged,
+            object: pdfView
+        )
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.handleScaleChanged(_:)),
+            name: .PDFViewScaleChanged,
             object: pdfView
         )
         NotificationCenter.default.addObserver(
@@ -94,11 +103,13 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             pdfView.go(to: targetPage)
         }
 
+        context.coordinator.attachScrollLockIfNeeded(to: pdfView)
         context.coordinator.refreshVisibleContainersIfNeeded()
     }
 
     static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
+        coordinator.detachScrollLock()
         if !coordinator.isApplyingInitialPage,
            let doc = uiView.document,
            let current = uiView.currentPage {
@@ -153,12 +164,16 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                         pdfView.layoutIfNeeded()
                         pdfView.layoutDocumentView()
                         pdfView.go(to: page)
+                        coordinator.attachScrollLockIfNeeded(to: pdfView)
+                        coordinator.enforceHorizontalLockIfNeeded()
 
                         if targetIdx == 0 {
                             DispatchQueue.main.async {
                                 MainActor.assumeIsolated {
                                     if coordinator.loadGeneration == expectedGen {
                                         coordinator.isApplyingInitialPage = false
+                                        coordinator.attachScrollLockIfNeeded(to: pdfView)
+                                        coordinator.enforceHorizontalLockIfNeeded()
                                     }
                                 }
                             }
@@ -170,6 +185,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                                     if let p = pdfView.document?.page(at: targetIdx), pdfView.currentPage !== p {
                                         pdfView.go(to: p)
                                     }
+                                    coordinator.attachScrollLockIfNeeded(to: pdfView)
+                                    coordinator.enforceHorizontalLockIfNeeded()
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
                                         MainActor.assumeIsolated {
                                             guard coordinator.loadGeneration == expectedGen else { return }
@@ -181,6 +198,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                                             if coordinator.parent.currentPageIndex != targetIdx {
                                                 coordinator.parent.currentPageIndex = targetIdx
                                             }
+                                            coordinator.attachScrollLockIfNeeded(to: pdfView)
+                                            coordinator.enforceHorizontalLockIfNeeded()
                                         }
                                     }
                                 }
@@ -188,6 +207,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                         }
                     } else {
                         coordinator.isApplyingInitialPage = false
+                        coordinator.attachScrollLockIfNeeded(to: pdfView)
                     }
                 }
             }
@@ -244,6 +264,52 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         )
     }
 
+    static func effectivePageFitScaleFactor(
+        targetPageWidth: CGFloat,
+        maxDocumentPageWidth: CGFloat,
+        sizeToFitScaleFactor: CGFloat,
+        fallbackScaleFactor: CGFloat? = nil
+    ) -> (scale: CGFloat, usesNativeAutoScales: Bool)? {
+        if sizeToFitScaleFactor.isFinite, sizeToFitScaleFactor > 0,
+           targetPageWidth.isFinite, targetPageWidth > 0,
+           maxDocumentPageWidth.isFinite, maxDocumentPageWidth > 0 {
+            if abs(maxDocumentPageWidth - targetPageWidth) <= 1.0 {
+                return (sizeToFitScaleFactor, true)
+            }
+            let scaled = min(max(sizeToFitScaleFactor * (maxDocumentPageWidth / targetPageWidth), 0.05), 20.0)
+            return (scaled, false)
+        }
+        if let fallback = fallbackScaleFactor, fallback.isFinite, fallback > 0 {
+            return (min(max(fallback, 0.05), 20.0), false)
+        }
+        return nil
+    }
+
+    static func lockedHorizontalContentOffsetX(
+        currentOffsetX: CGFloat,
+        pageRectInPDFView: CGRect,
+        visibleBounds: CGRect,
+        contentSize: CGSize,
+        boundsSize: CGSize,
+        adjustedContentInset: UIEdgeInsets,
+        tolerance: CGFloat = 2.0
+    ) -> CGFloat? {
+        guard visibleBounds.width > 0,
+              boundsSize.width > 0,
+              currentOffsetX.isFinite,
+              pageRectInPDFView.width.isFinite,
+              pageRectInPDFView.midX.isFinite else {
+            return nil
+        }
+        guard pageRectInPDFView.width <= visibleBounds.width + tolerance else {
+            return nil
+        }
+        let desiredX = currentOffsetX + (pageRectInPDFView.midX - visibleBounds.midX)
+        let minX = -adjustedContentInset.left
+        let maxX = max(minX, contentSize.width - boundsSize.width + adjustedContentInset.right)
+        return min(max(desiredX, minX), maxX)
+    }
+
     static func enclosingScrollView(in pdfView: PDFView) -> UIScrollView? {
         var current = pdfView.documentView?.superview
         while let view = current, view !== pdfView {
@@ -261,6 +327,10 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         weak var pdfView: PDFView?
         weak var loadingIndicator: UIActivityIndicatorView?
         weak var doubleTapGesture: UITapGestureRecognizer?
+        weak var observedScrollView: UIScrollView?
+        var contentOffsetObservation: NSKeyValueObservation?
+        var boundsObservation: NSKeyValueObservation?
+        var isLockingHorizontalOffset = false
         var isApplyingInitialPage = false
         var lastReloadToken: Int = -1
         var lastNavigatedPageIndex: Int = 0
@@ -428,6 +498,93 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             doc.write(to: url)
         }
 
+        @MainActor
+        func attachScrollLockIfNeeded(to pdfView: PDFView) {
+            ThumbRejectionGestureRecognizer.installIfNeeded(on: pdfView)
+            guard let scrollView = PDFAnnotatedCanvasView.enclosingScrollView(in: pdfView) else { return }
+            scrollView.alwaysBounceHorizontal = false
+            scrollView.isDirectionalLockEnabled = true
+
+            if observedScrollView !== scrollView {
+                contentOffsetObservation?.invalidate()
+                boundsObservation?.invalidate()
+                observedScrollView = scrollView
+                contentOffsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                    MainActor.assumeIsolated {
+                        self?.enforceHorizontalLockIfNeeded()
+                    }
+                }
+                boundsObservation = scrollView.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                    MainActor.assumeIsolated {
+                        self?.enforceHorizontalLockIfNeeded()
+                    }
+                }
+            }
+        }
+
+        @MainActor
+        func detachScrollLock() {
+            contentOffsetObservation?.invalidate()
+            contentOffsetObservation = nil
+            boundsObservation?.invalidate()
+            boundsObservation = nil
+            observedScrollView = nil
+        }
+
+        @MainActor
+        func enforceHorizontalLockIfNeeded() {
+            guard !isLockingHorizontalOffset else { return }
+            guard let pdfView,
+                  let scrollView = observedScrollView ?? PDFAnnotatedCanvasView.enclosingScrollView(in: pdfView) else {
+                return
+            }
+            if scrollView.alwaysBounceHorizontal {
+                scrollView.alwaysBounceHorizontal = false
+            }
+            guard let currentPage = pdfView.currentPage else { return }
+
+            let displayBox = pdfView.displayBox
+            var pageBounds = currentPage.bounds(for: displayBox)
+            if pageBounds.width <= 0 || pageBounds.height <= 0 {
+                pageBounds = currentPage.bounds(for: .mediaBox)
+            }
+            let pageRectInView = pdfView.convert(pageBounds, from: currentPage)
+            let visibleBounds = pdfView.bounds.inset(by: pdfView.safeAreaInsets)
+
+            if let lockedX = PDFAnnotatedCanvasView.lockedHorizontalContentOffsetX(
+                currentOffsetX: scrollView.contentOffset.x,
+                pageRectInPDFView: pageRectInView,
+                visibleBounds: visibleBounds,
+                contentSize: scrollView.contentSize,
+                boundsSize: scrollView.bounds.size,
+                adjustedContentInset: scrollView.adjustedContentInset
+            ) {
+                if scrollView.showsHorizontalScrollIndicator {
+                    scrollView.showsHorizontalScrollIndicator = false
+                }
+                if !scrollView.isZooming && abs(scrollView.contentOffset.x - lockedX) > 0.25 {
+                    isLockingHorizontalOffset = true
+                    scrollView.contentOffset = CGPoint(x: lockedX, y: scrollView.contentOffset.y)
+                    isLockingHorizontalOffset = false
+                }
+            } else if !scrollView.showsHorizontalScrollIndicator {
+                scrollView.showsHorizontalScrollIndicator = true
+            }
+        }
+
+        @objc func handleScaleChanged(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                guard let pdfView else { return }
+                attachScrollLockIfNeeded(to: pdfView)
+                enforceHorizontalLockIfNeeded()
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.enforceHorizontalLockIfNeeded()
+                    }
+                }
+            }
+        }
+
         @objc func handlePageChanged(_ notification: Notification) {
             MainActor.assumeIsolated {
                 guard !isApplyingInitialPage else { return }
@@ -439,6 +596,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                     lastNavigatedPageIndex = idx
                     parent.currentPageIndex = idx
                 }
+                attachScrollLockIfNeeded(to: pdfView)
+                enforceHorizontalLockIfNeeded()
             }
         }
 
@@ -446,7 +605,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             MainActor.assumeIsolated {
                 guard recognizer.state == .ended,
                       let pdfView,
-                      pdfView.document != nil else { return }
+                      let doc = pdfView.document else { return }
 
                 let tapPoint = recognizer.location(in: pdfView)
                 guard let targetPage = pdfView.page(for: tapPoint, nearest: true) ?? pdfView.currentPage else {
@@ -464,13 +623,34 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                     ? (pdfView.pageBreakMargins.left + pdfView.pageBreakMargins.right)
                     : 0
 
-                let fitScale = PDFAnnotatedCanvasView.fitWidthScaleFactor(
+                let targetWidth = PDFAnnotatedCanvasView.visualPageSize(for: targetPage, displayBox: displayBox).width
+                var maxDocPageWidth = targetWidth
+                for idx in 0..<doc.pageCount {
+                    if let page = doc.page(at: idx) {
+                        let w = PDFAnnotatedCanvasView.visualPageSize(for: page, displayBox: displayBox).width
+                        if w.isFinite && w > maxDocPageWidth {
+                            maxDocPageWidth = w
+                        }
+                    }
+                }
+
+                let fallbackFit = PDFAnnotatedCanvasView.fitWidthScaleFactor(
                     for: targetPage,
                     availableWidth: visibleBounds.width,
                     displayBox: displayBox,
                     horizontalMargins: horizontalMargins
-                ) ?? pdfView.scaleFactorForSizeToFit
+                )
+                guard let resolvedFit = PDFAnnotatedCanvasView.effectivePageFitScaleFactor(
+                    targetPageWidth: targetWidth,
+                    maxDocumentPageWidth: maxDocPageWidth,
+                    sizeToFitScaleFactor: pdfView.scaleFactorForSizeToFit,
+                    fallbackScaleFactor: fallbackFit
+                ) else {
+                    return
+                }
 
+                let fitScale = resolvedFit.scale
+                let shouldRestoreAutoScales = resolvedFit.usesNativeAutoScales
                 guard fitScale.isFinite && fitScale > 0 else { return }
 
                 let wholeDocFit = pdfView.scaleFactorForSizeToFit
@@ -492,30 +672,44 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 }
 
                 pdfView.autoScales = false
-                UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
-                    pdfView.scaleFactor = fitScale
-                    pdfView.layoutIfNeeded()
+                UIView.animate(
+                    withDuration: 0.24,
+                    delay: 0,
+                    options: [.curveEaseInOut, .allowUserInteraction],
+                    animations: {
+                        pdfView.scaleFactor = fitScale
+                        pdfView.layoutIfNeeded()
 
-                    if let scrollView {
-                        scrollView.layoutIfNeeded()
-                        let pageRectInView = pdfView.convert(pageBounds, from: targetPage)
-                        let anchorInView = pdfView.convert(anchorOnPage, from: targetPage)
-                        if pageRectInView.midX.isFinite, anchorInView.y.isFinite {
-                            let desiredOffset = CGPoint(
-                                x: scrollView.contentOffset.x + (pageRectInView.midX - visibleBounds.midX),
-                                y: scrollView.contentOffset.y + (anchorInView.y - tapPoint.y)
-                            )
-                            scrollView.contentOffset = PDFAnnotatedCanvasView.clampedContentOffset(
-                                desiredOffset,
-                                contentSize: scrollView.contentSize,
-                                boundsSize: scrollView.bounds.size,
-                                adjustedContentInset: scrollView.adjustedContentInset
-                            )
+                        if let scrollView {
+                            scrollView.layoutIfNeeded()
+                            let pageRectInView = pdfView.convert(pageBounds, from: targetPage)
+                            let anchorInView = pdfView.convert(anchorOnPage, from: targetPage)
+                            if pageRectInView.midX.isFinite, anchorInView.y.isFinite {
+                                let desiredOffset = CGPoint(
+                                    x: scrollView.contentOffset.x + (pageRectInView.midX - visibleBounds.midX),
+                                    y: scrollView.contentOffset.y + (anchorInView.y - tapPoint.y)
+                                )
+                                scrollView.contentOffset = PDFAnnotatedCanvasView.clampedContentOffset(
+                                    desiredOffset,
+                                    contentSize: scrollView.contentSize,
+                                    boundsSize: scrollView.bounds.size,
+                                    adjustedContentInset: scrollView.adjustedContentInset
+                                )
+                            }
+                        } else {
+                            pdfView.go(to: pageBounds, on: targetPage)
                         }
-                    } else {
-                        pdfView.go(to: pageBounds, on: targetPage)
+                    },
+                    completion: { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            if shouldRestoreAutoScales {
+                                pdfView.autoScales = true
+                            }
+                            self?.attachScrollLockIfNeeded(to: pdfView)
+                            self?.enforceHorizontalLockIfNeeded()
+                        }
                     }
-                }
+                )
             }
         }
 
@@ -547,6 +741,9 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         ) -> Bool {
             if gestureRecognizer === doubleTapGesture || otherGestureRecognizer === doubleTapGesture {
                 let other = (gestureRecognizer === doubleTapGesture) ? otherGestureRecognizer : gestureRecognizer
+                if other is ThumbRejectionGestureRecognizer {
+                    return false
+                }
                 if let otherTap = other as? UITapGestureRecognizer, otherTap.numberOfTapsRequired == 2 {
                     return false
                 }

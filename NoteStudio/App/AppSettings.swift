@@ -19,6 +19,10 @@ final class AppSettings {
         didSet { defaults.set(pencilOnlyDrawing, forKey: Keys.pencilOnlyDrawing) }
     }
 
+    var thumbRejectionSensitivity: ThumbRejectionSensitivity {
+        didSet { defaults.set(thumbRejectionSensitivity.rawValue, forKey: Keys.thumbRejectionSensitivity) }
+    }
+
     var autoShapeEnabled: Bool {
         didSet { defaults.set(autoShapeEnabled, forKey: Keys.autoShapeEnabled) }
     }
@@ -107,6 +111,7 @@ final class AppSettings {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
         static let pencilOnlyDrawing = "settings.pencilOnlyDrawing"
+        static let thumbRejectionSensitivity = "settings.thumbRejectionSensitivity"
         static let autoShapeEnabled = "settings.autoShapeEnabled"
         static let stabilizationStrength = "settings.stabilizationStrength"
         static let inkLineStyle = "settings.inkLineStyle"
@@ -143,6 +148,9 @@ final class AppSettings {
         } else {
             self.pencilOnlyDrawing = defaults.bool(forKey: Keys.pencilOnlyDrawing)
         }
+
+        let thumbRaw = defaults.string(forKey: Keys.thumbRejectionSensitivity) ?? ThumbRejectionSensitivity.medium.rawValue
+        self.thumbRejectionSensitivity = ThumbRejectionSensitivity(rawValue: thumbRaw) ?? .medium
 
         if defaults.object(forKey: Keys.autoShapeEnabled) == nil {
             self.autoShapeEnabled = true

@@ -300,4 +300,69 @@ final class PDFServiceTests: XCTestCase {
         XCTAssertEqual(narrowerOffset.x, -20, accuracy: 0.001)
         XCTAssertEqual(narrowerOffset.y, -12, accuracy: 0.001)
     }
+
+    @MainActor
+    func testPDFPageHorizontalLockAndEffectiveFitScale() throws {
+        // 1. Uniform-width PDF uses PDFView's native size-to-fit scale and restores autoScales
+        let uniform = try XCTUnwrap(
+            PDFAnnotatedCanvasView.effectivePageFitScaleFactor(
+                targetPageWidth: 612,
+                maxDocumentPageWidth: 612,
+                sizeToFitScaleFactor: 1.33,
+                fallbackScaleFactor: 1.35
+            )
+        )
+        XCTAssertEqual(uniform.scale, 1.33, accuracy: 0.0001)
+        XCTAssertTrue(uniform.usesNativeAutoScales)
+
+        // 2. Mixed-width PDF scales narrow page proportionally to widest page
+        let mixed = try XCTUnwrap(
+            PDFAnnotatedCanvasView.effectivePageFitScaleFactor(
+                targetPageWidth: 600,
+                maxDocumentPageWidth: 1200,
+                sizeToFitScaleFactor: 0.65,
+                fallbackScaleFactor: 1.3
+            )
+        )
+        XCTAssertEqual(mixed.scale, 1.30, accuracy: 0.0001)
+        XCTAssertFalse(mixed.usesNativeAutoScales)
+
+        // 3. Horizontal lock centers & clamps when page fits screen (uniform contentSize <= boundsSize)
+        let visibleBounds = CGRect(x: 0, y: 0, width: 834, height: 1194)
+        let uniformLockedX = try XCTUnwrap(
+            PDFAnnotatedCanvasView.lockedHorizontalContentOffsetX(
+                currentOffsetX: 24,
+                pageRectInPDFView: CGRect(x: -16, y: 0, width: 818, height: 1060),
+                visibleBounds: visibleBounds,
+                contentSize: CGSize(width: 834, height: 2400),
+                boundsSize: CGSize(width: 834, height: 1194),
+                adjustedContentInset: .zero
+            )
+        )
+        XCTAssertEqual(uniformLockedX, 0, accuracy: 0.001)
+
+        // 4. Horizontal lock centers narrow page inside wider mixed-width documentView
+        let mixedLockedX = try XCTUnwrap(
+            PDFAnnotatedCanvasView.lockedHorizontalContentOffsetX(
+                currentOffsetX: 150,
+                pageRectInPDFView: CGRect(x: 58, y: 0, width: 818, height: 1060),
+                visibleBounds: visibleBounds,
+                contentSize: CGSize(width: 1200, height: 2400),
+                boundsSize: CGSize(width: 834, height: 1194),
+                adjustedContentInset: .zero
+            )
+        )
+        XCTAssertEqual(mixedLockedX, 200, accuracy: 0.001)
+
+        // 5. Zoomed-in page wider than viewport returns nil so user can pan horizontally
+        let zoomedX = PDFAnnotatedCanvasView.lockedHorizontalContentOffsetX(
+            currentOffsetX: 120,
+            pageRectInPDFView: CGRect(x: -120, y: 0, width: 1400, height: 1800),
+            visibleBounds: visibleBounds,
+            contentSize: CGSize(width: 1400, height: 3600),
+            boundsSize: CGSize(width: 834, height: 1194),
+            adjustedContentInset: .zero
+        )
+        XCTAssertNil(zoomedX)
+    }
 }

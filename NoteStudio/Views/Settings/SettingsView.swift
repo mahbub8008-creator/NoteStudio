@@ -41,6 +41,11 @@ struct SettingsView: View {
 
                 Section("Apple Pencil & Ink") {
                     Toggle("Draw with Apple Pencil Only", isOn: $bindableSettings.pencilOnlyDrawing)
+                    Picker("Thumb & Palm Rejection", selection: $bindableSettings.thumbRejectionSensitivity) {
+                        ForEach(ThumbRejectionSensitivity.allCases) { level in
+                            Text(level.displayName).tag(level)
+                        }
+                    }
                     Toggle("Double-Tap Toggles Eraser", isOn: $bindableSettings.doubleTapTogglesEraser)
                     Toggle("Auto-Return to Previous Tool After Erasing", isOn: $bindableSettings.autoDeselectEraser)
                     Toggle("Live Hover Size Ring", isOn: $bindableSettings.showHoverPreview)

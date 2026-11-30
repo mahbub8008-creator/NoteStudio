@@ -190,7 +190,18 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
             if !self.actionBar.isHidden && self.actionBar.frame.insetBy(dx: -4, dy: -4).contains(pt) {
                 return false
             }
-            return !self.pencilOnly || touch.type == .pencil
+            if touch.type == .pencil { return true }
+            if self.pencilOnly { return false }
+            guard touch.type == .direct else { return true }
+            return ThumbTouchClassifier.evaluateDirectTouch(
+                sensitivity: AppSettings.shared.thumbRejectionSensitivity,
+                location: pt,
+                startLocation: pt,
+                bounds: self.bounds,
+                majorRadius: touch.majorRadius,
+                elapsed: 0,
+                isStylusWriting: StylusActivityTracker.shared.isStylusWriting()
+            ) != .reject
         }
         addGestureRecognizer(gesture)
     }
@@ -415,33 +426,64 @@ private final class BoxLassoTouchGesture: UIGestureRecognizer {
     var shouldAcceptTouch: ((UITouch) -> Bool)?
     private var trackedTouch: UITouch?
 
+    private func activeAcceptedDirectCount(in event: UIEvent, fallback: Set<UITouch>) -> Int {
+        let all = event.allTouches ?? fallback
+        return all.filter { touch in
+            touch.type == .direct
+                && touch.phase != .ended
+                && touch.phase != .cancelled
+                && (shouldAcceptTouch?(touch) ?? true)
+        }.count
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        if (event.allTouches?.count ?? touches.count) > 1 {
-            trackedTouch = nil
+        if let tracked = trackedTouch {
+            if tracked.type == .pencil {
+                return
+            }
+            if touches.contains(where: { $0.type == .pencil }) || activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
+                trackedTouch = nil
+                state = .cancelled
+            }
+            return
+        }
+
+        if let pencil = touches.first(where: { $0.type == .pencil }), shouldAcceptTouch?(pencil) ?? true {
+            StylusActivityTracker.shared.beginStylusTouch(source: self)
+            trackedTouch = pencil
+            state = .began
+            return
+        }
+
+        guard let direct = touches.first(where: { shouldAcceptTouch?($0) ?? true }) else {
             state = .failed
             return
         }
-        guard let first = touches.first else {
+        if activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
             state = .failed
             return
         }
-        if let shouldAcceptTouch, !shouldAcceptTouch(first) {
-            state = .failed
-            return
-        }
-        trackedTouch = first
+        trackedTouch = direct
         state = .began
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        if (event.allTouches?.count ?? touches.count) > 1 {
+        guard let tracked = trackedTouch else { return }
+        if tracked.type == .pencil {
+            if touches.contains(tracked) {
+                StylusActivityTracker.shared.recordStylusActivity(source: self)
+                state = .changed
+            }
+            return
+        }
+        if activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
             trackedTouch = nil
             state = .cancelled
             return
         }
-        if let tracked = trackedTouch, touches.contains(tracked) {
+        if touches.contains(tracked) {
             state = .changed
         }
     }
@@ -449,6 +491,9 @@ private final class BoxLassoTouchGesture: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
         if let tracked = trackedTouch, touches.contains(tracked) {
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
             trackedTouch = nil
             state = .ended
         }
@@ -456,12 +501,18 @@ private final class BoxLassoTouchGesture: UIGestureRecognizer {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
-        trackedTouch = nil
-        state = .cancelled
+        if let tracked = trackedTouch, touches.contains(tracked) {
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
+            trackedTouch = nil
+            state = .cancelled
+        }
     }
 
     override func reset() {
         super.reset()
         trackedTouch = nil
+        StylusActivityTracker.shared.endStylusTouch(source: self)
     }
 }

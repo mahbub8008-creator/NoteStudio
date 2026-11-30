@@ -1,4 +1,5 @@
 import PencilKit
+import UIKit
 import XCTest
 @testable import NoteStudio
 
@@ -370,5 +371,134 @@ final class WorkspaceAndToolbarTests: XCTestCase {
             topInset: 34
         )
         XCTAssertEqual(splitPaneCenter.y - toolbarSize.height * 0.5, 34.0, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testLaserPointerAcceptsApplePencilOnly() {
+        XCTAssertTrue(LaserPointerOverlayView.acceptsTouchType(.pencil))
+        XCTAssertFalse(LaserPointerOverlayView.acceptsTouchType(.direct))
+        XCTAssertFalse(LaserPointerOverlayView.acceptsTouchType(.indirect))
+        XCTAssertFalse(LaserPointerOverlayView.acceptsTouchType(.indirectPointer))
+    }
+
+    @MainActor
+    func testThumbRejectionClassifierAndSettingsPersistence() {
+        let settings = AppSettings.shared
+        let initial = settings.thumbRejectionSensitivity
+        defer { settings.thumbRejectionSensitivity = initial }
+
+        settings.thumbRejectionSensitivity = .high
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "settings.thumbRejectionSensitivity"), ThumbRejectionSensitivity.high.rawValue)
+
+        settings.thumbRejectionSensitivity = .medium
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "settings.thumbRejectionSensitivity"), ThumbRejectionSensitivity.medium.rawValue)
+
+        let tracker = StylusActivityTracker.shared
+        tracker.resetForTesting()
+        defer { tracker.resetForTesting() }
+
+        let source = NSObject()
+        XCTAssertFalse(tracker.isStylusWriting(now: 10.0))
+        tracker.beginStylusTouch(source: source, now: 10.0)
+        XCTAssertTrue(tracker.isStylusWriting(now: 10.05))
+        tracker.endStylusTouch(source: source, now: 10.10)
+        XCTAssertTrue(tracker.isStylusWriting(now: 10.25))
+        XCTAssertFalse(tracker.isStylusWriting(now: 10.50))
+
+        let bounds = CGRect(x: 0, y: 0, width: 834, height: 1194)
+
+        // Active stylus rejects any direct touch
+        XCTAssertEqual(
+            ThumbTouchClassifier.evaluateDirectTouch(
+                sensitivity: .medium,
+                location: CGPoint(x: 400, y: 500),
+                startLocation: CGPoint(x: 400, y: 500),
+                bounds: bounds,
+                majorRadius: 10,
+                elapsed: 0.01,
+                isStylusWriting: true
+            ),
+            .reject
+        )
+
+        // Large palm/thumb radius anywhere on screen rejects
+        XCTAssertEqual(
+            ThumbTouchClassifier.evaluateDirectTouch(
+                sensitivity: .medium,
+                location: CGPoint(x: 400, y: 500),
+                startLocation: CGPoint(x: 400, y: 500),
+                bounds: bounds,
+                majorRadius: 26,
+                elapsed: 0.01,
+                isStylusWriting: false
+            ),
+            .reject
+        )
+
+        // Gripping thumb near bezel rejects via radius, dwell, or inward horizontal press
+        XCTAssertEqual(
+            ThumbTouchClassifier.evaluateDirectTouch(
+                sensitivity: .medium,
+                location: CGPoint(x: 14, y: 500),
+                startLocation: CGPoint(x: 14, y: 500),
+                bounds: bounds,
+                majorRadius: 15,
+                elapsed: 0.01,
+                isStylusWriting: false
+            ),
+            .reject
+        )
+        XCTAssertEqual(
+            ThumbTouchClassifier.evaluateDirectTouch(
+                sensitivity: .medium,
+                location: CGPoint(x: 14, y: 502),
+                startLocation: CGPoint(x: 14, y: 500),
+                bounds: bounds,
+                majorRadius: 11,
+                elapsed: 0.15,
+                isStylusWriting: false
+            ),
+            .reject
+        )
+        XCTAssertEqual(
+            ThumbTouchClassifier.evaluateDirectTouch(
+                sensitivity: .medium,
+                location: CGPoint(x: 26, y: 502),
+                startLocation: CGPoint(x: 14, y: 500),
+                bounds: bounds,
+                majorRadius: 11,
+                elapsed: 0.04,
+                isStylusWriting: false
+            ),
+            .reject
+        )
+
+        // Normal 1-finger vertical scroll in center is allowed
+        XCTAssertEqual(
+            ThumbTouchClassifier.evaluateDirectTouch(
+                sensitivity: .medium,
+                location: CGPoint(x: 400, y: 516),
+                startLocation: CGPoint(x: 400, y: 500),
+                bounds: bounds,
+                majorRadius: 11,
+                elapsed: 0.03,
+                isStylusWriting: false
+            ),
+            .allow
+        )
+
+        // Off sensitivity allows everything
+        XCTAssertEqual(
+            ThumbTouchClassifier.evaluateDirectTouch(
+                sensitivity: .off,
+                location: CGPoint(x: 14, y: 500),
+                startLocation: CGPoint(x: 14, y: 500),
+                bounds: bounds,
+                majorRadius: 35,
+                elapsed: 0.5,
+                isStylusWriting: true
+            ),
+            .allow
+        )
     }
 }

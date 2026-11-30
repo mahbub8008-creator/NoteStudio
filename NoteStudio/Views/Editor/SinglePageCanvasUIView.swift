@@ -107,6 +107,39 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        var current = superview
+        while let view = current {
+            if let scrollView = view as? UIScrollView, !(scrollView is PKCanvasView) {
+                let hasGuard = (scrollView.gestureRecognizers?.contains { $0 is ThumbRejectionGestureRecognizer } ?? false)
+                    || (scrollView.superview?.gestureRecognizers?.contains { $0 is ThumbRejectionGestureRecognizer } ?? false)
+                if !hasGuard {
+                    ThumbRejectionGestureRecognizer.installIfNeeded(on: scrollView)
+                }
+                break
+            }
+            current = view.superview
+        }
+    }
+
+    private func shouldAcceptCanvasToolTouch(_ touch: UITouch) -> Bool {
+        if touch.type == .pencil { return true }
+        if pencilOnlyDrawing { return false }
+        guard touch.type == .direct else { return true }
+        let loc = touch.location(in: self)
+        return ThumbTouchClassifier.evaluateDirectTouch(
+            sensitivity: AppSettings.shared.thumbRejectionSensitivity,
+            location: loc,
+            startLocation: loc,
+            bounds: bounds,
+            majorRadius: touch.majorRadius,
+            elapsed: 0,
+            isStylusWriting: StylusActivityTracker.shared.isStylusWriting()
+        ) != .reject
+    }
+
     private func setupHierarchy() {
         backgroundColor = .clear
         templateView.translatesAutoresizingMaskIntoConstraints = false
@@ -190,8 +223,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         hlGesture.delaysTouchesEnded = false
         hlGesture.isEnabled = false
         hlGesture.shouldAcceptTouch = { [weak self] touch in
-            guard let self else { return false }
-            return !self.pencilOnlyDrawing || touch.type == .pencil
+            self?.shouldAcceptCanvasToolTouch(touch) ?? false
         }
         hlGesture.onHoldStraightened = { [weak self] start, current in
             self?.updateLiveHighlighterPreview(from: start, to: current, straightLine: true)
@@ -206,8 +238,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         hlEraser.delaysTouchesEnded = false
         hlEraser.isEnabled = false
         hlEraser.shouldAcceptTouch = { [weak self] touch in
-            guard let self else { return false }
-            return !self.pencilOnlyDrawing || touch.type == .pencil
+            self?.shouldAcceptCanvasToolTouch(touch) ?? false
         }
         addGestureRecognizer(hlEraser)
         self.highlightEraserGesture = hlEraser
@@ -902,6 +933,9 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         if gestureRecognizer === doubleTapFitGesture || otherGestureRecognizer === doubleTapFitGesture {
+            if gestureRecognizer is ThumbRejectionGestureRecognizer || otherGestureRecognizer is ThumbRejectionGestureRecognizer {
+                return false
+            }
             return true
         }
         if gestureRecognizer === touchTrackerGesture || otherGestureRecognizer === touchTrackerGesture {
@@ -920,13 +954,20 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 private final class StrokeHoldTrackerGesture: UIGestureRecognizer {
     var onHoldFinished: ((Bool) -> Void)?
 
+    private var trackedTouch: UITouch?
     private var lastPoint: CGPoint = .zero
     private var lastMovedAt: Date = Date()
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        if let pt = touches.first?.location(in: view) {
-            lastPoint = pt
+        if let pencil = touches.first(where: { $0.type == .pencil }) {
+            trackedTouch = pencil
+            StylusActivityTracker.shared.beginStylusTouch(source: self)
+            lastPoint = pencil.location(in: view)
+            lastMovedAt = Date()
+        } else if trackedTouch == nil, let first = touches.first {
+            trackedTouch = first
+            lastPoint = first.location(in: view)
             lastMovedAt = Date()
         }
         state = .possible
@@ -934,7 +975,11 @@ private final class StrokeHoldTrackerGesture: UIGestureRecognizer {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        guard let pt = touches.first?.location(in: view) else { return }
+        guard let tracked = trackedTouch, touches.contains(tracked) else { return }
+        if tracked.type == .pencil {
+            StylusActivityTracker.shared.recordStylusActivity(source: self)
+        }
+        let pt = tracked.location(in: view)
         if hypot(pt.x - lastPoint.x, pt.y - lastPoint.y) > 4.5 {
             lastPoint = pt
             lastMovedAt = Date()
@@ -943,15 +988,31 @@ private final class StrokeHoldTrackerGesture: UIGestureRecognizer {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
+        guard let tracked = trackedTouch, touches.contains(tracked) else { return }
         let heldDuration = Date().timeIntervalSince(lastMovedAt)
+        if tracked.type == .pencil {
+            StylusActivityTracker.shared.endStylusTouch(source: self)
+        }
+        trackedTouch = nil
         onHoldFinished?(heldDuration >= 0.28)
         state = .failed
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
+        guard let tracked = trackedTouch, touches.contains(tracked) else { return }
+        if tracked.type == .pencil {
+            StylusActivityTracker.shared.endStylusTouch(source: self)
+        }
+        trackedTouch = nil
         onHoldFinished?(false)
         state = .failed
+    }
+
+    override func reset() {
+        super.reset()
+        trackedTouch = nil
+        StylusActivityTracker.shared.endStylusTouch(source: self)
     }
 }
 
@@ -1006,43 +1067,77 @@ private final class HighlighterStrokeGesture: UIGestureRecognizer {
         }
     }
 
+    private func activeAcceptedDirectCount(in event: UIEvent, fallback: Set<UITouch>) -> Int {
+        let all = event.allTouches ?? fallback
+        return all.filter { touch in
+            touch.type == .direct
+                && touch.phase != .ended
+                && touch.phase != .cancelled
+                && (shouldAcceptTouch?(touch) ?? true)
+        }.count
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        if (event.allTouches?.count ?? touches.count) > 1 {
-            trackedTouch = nil
-            dwellTimer?.invalidate()
+        if let tracked = trackedTouch {
+            if tracked.type == .pencil {
+                return
+            }
+            if touches.contains(where: { $0.type == .pencil }) || activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
+                trackedTouch = nil
+                dwellTimer?.invalidate()
+                state = .cancelled
+            }
+            return
+        }
+
+        if let pencil = touches.first(where: { $0.type == .pencil }), shouldAcceptTouch?(pencil) ?? true {
+            StylusActivityTracker.shared.beginStylusTouch(source: self)
+            trackedTouch = pencil
+            state = .began
+            return
+        }
+
+        guard let direct = touches.first(where: { shouldAcceptTouch?($0) ?? true }) else {
             state = .failed
             return
         }
-        guard let first = touches.first else {
+        if activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
             state = .failed
             return
         }
-        if let shouldAcceptTouch, !shouldAcceptTouch(first) {
-            state = .failed
-            return
-        }
-        trackedTouch = first
+        trackedTouch = direct
         state = .began
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        if (event.allTouches?.count ?? touches.count) > 1 {
+        guard let tracked = trackedTouch else { return }
+        if tracked.type == .pencil {
+            if touches.contains(tracked) {
+                StylusActivityTracker.shared.recordStylusActivity(source: self)
+                state = .changed
+            }
+            return
+        }
+        if activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
             trackedTouch = nil
             dwellTimer?.invalidate()
             state = .cancelled
             return
         }
-        if let tracked = trackedTouch, touches.contains(tracked) {
+        if touches.contains(tracked) {
             state = .changed
         }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
-        dwellTimer?.invalidate()
         if let tracked = trackedTouch, touches.contains(tracked) {
+            dwellTimer?.invalidate()
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
             trackedTouch = nil
             state = .ended
         }
@@ -1050,9 +1145,14 @@ private final class HighlighterStrokeGesture: UIGestureRecognizer {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
-        dwellTimer?.invalidate()
-        trackedTouch = nil
-        state = .cancelled
+        if let tracked = trackedTouch, touches.contains(tracked) {
+            dwellTimer?.invalidate()
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
+            trackedTouch = nil
+            state = .cancelled
+        }
     }
 
     override func reset() {
@@ -1060,6 +1160,7 @@ private final class HighlighterStrokeGesture: UIGestureRecognizer {
         dwellTimer?.invalidate()
         dwellTimer = nil
         trackedTouch = nil
+        StylusActivityTracker.shared.endStylusTouch(source: self)
         rawPoints.removeAll(keepingCapacity: true)
         isStraightened = false
     }
@@ -1071,33 +1172,64 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
     var eraserPoints: [CGPoint] = []
     private var trackedTouch: UITouch?
 
+    private func activeAcceptedDirectCount(in event: UIEvent, fallback: Set<UITouch>) -> Int {
+        let all = event.allTouches ?? fallback
+        return all.filter { touch in
+            touch.type == .direct
+                && touch.phase != .ended
+                && touch.phase != .cancelled
+                && (shouldAcceptTouch?(touch) ?? true)
+        }.count
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        if (event.allTouches?.count ?? touches.count) > 1 {
-            trackedTouch = nil
+        if let tracked = trackedTouch {
+            if tracked.type == .pencil {
+                return
+            }
+            if touches.contains(where: { $0.type == .pencil }) || activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
+                trackedTouch = nil
+                state = .cancelled
+            }
+            return
+        }
+
+        if let pencil = touches.first(where: { $0.type == .pencil }), shouldAcceptTouch?(pencil) ?? true {
+            StylusActivityTracker.shared.beginStylusTouch(source: self)
+            trackedTouch = pencil
+            state = .began
+            return
+        }
+
+        guard let direct = touches.first(where: { shouldAcceptTouch?($0) ?? true }) else {
             state = .failed
             return
         }
-        guard let first = touches.first else {
+        if activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
             state = .failed
             return
         }
-        if let shouldAcceptTouch, !shouldAcceptTouch(first) {
-            state = .failed
-            return
-        }
-        trackedTouch = first
+        trackedTouch = direct
         state = .began
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        if (event.allTouches?.count ?? touches.count) > 1 {
+        guard let tracked = trackedTouch else { return }
+        if tracked.type == .pencil {
+            if touches.contains(tracked) {
+                StylusActivityTracker.shared.recordStylusActivity(source: self)
+                state = .changed
+            }
+            return
+        }
+        if activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
             trackedTouch = nil
             state = .cancelled
             return
         }
-        if let tracked = trackedTouch, touches.contains(tracked) {
+        if touches.contains(tracked) {
             state = .changed
         }
     }
@@ -1105,6 +1237,9 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
         if let tracked = trackedTouch, touches.contains(tracked) {
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
             trackedTouch = nil
             state = .ended
         }
@@ -1112,13 +1247,19 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
-        trackedTouch = nil
-        state = .cancelled
+        if let tracked = trackedTouch, touches.contains(tracked) {
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
+            trackedTouch = nil
+            state = .cancelled
+        }
     }
 
     override func reset() {
         super.reset()
         trackedTouch = nil
+        StylusActivityTracker.shared.endStylusTouch(source: self)
         preEraseSnapshot.removeAll(keepingCapacity: true)
         eraserPoints.removeAll(keepingCapacity: true)
     }

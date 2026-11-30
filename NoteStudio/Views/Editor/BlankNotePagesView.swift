@@ -31,8 +31,10 @@ struct BlankNotePagesView: View {
 
     var body: some View {
         GeometryReader { viewportGeo in
+            let maxBaseWidth = note.pages.map { pageSize(for: $0).width }.max() ?? PDFService.defaultPageSize.width
+            let allowHorizontalScroll = (maxBaseWidth * zoomScale + 64) > viewportGeo.size.width + 1.0
             ScrollViewReader { proxy in
-                ScrollView([.horizontal, .vertical]) {
+                ScrollView(allowHorizontalScroll ? [.horizontal, .vertical] : [.vertical]) {
                     VStack(spacing: 28) {
                         ForEach(Array(note.pages.enumerated()), id: \.element.id) { index, pageMeta in
                             let baseSize = pageSize(for: pageMeta)
@@ -163,7 +165,7 @@ struct BlankNotePagesView: View {
     private func fitPageToWindow(viewportWidth: CGFloat) {
         let activePage = note.pages.indices.contains(currentPageIndex) ? note.pages[currentPageIndex] : nil
         let baseWidth = activePage.map { pageSize(for: $0).width } ?? PDFService.defaultPageSize.width
-        let target = max(0.5, min(2.5, max(200, viewportWidth - 48) / max(1, baseWidth)))
+        let target = max(0.5, min(2.5, max(200, viewportWidth - 64) / max(1, baseWidth)))
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             zoomScale = target
         }

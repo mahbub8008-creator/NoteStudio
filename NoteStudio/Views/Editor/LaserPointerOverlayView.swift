@@ -52,6 +52,10 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    static func acceptsTouchType(_ touchType: UITouch.TouchType) -> Bool {
+        touchType == .pencil
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
@@ -60,8 +64,9 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
         contentMode = .redraw
 
         let gesture = LaserTouchGesture(target: self, action: #selector(handleLaserGesture(_:)))
+        gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
         gesture.delegate = self
-        gesture.cancelsTouchesInView = true
+        gesture.cancelsTouchesInView = false
         gesture.delaysTouchesBegan = false
         gesture.delaysTouchesEnded = false
         addGestureRecognizer(gesture)
@@ -499,6 +504,10 @@ final class LaserPointerOverlayView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: - UIGestureRecognizerDelegate
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        Self.acceptsTouchType(touch.type)
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         false
     }
@@ -514,33 +523,23 @@ private final class LaserTouchGesture: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        if (event.allTouches?.count ?? touches.count) > 1 {
-            trackedTouch = nil
-            latestCoalescedTouches.removeAll()
+        guard trackedTouch == nil else { return }
+        guard let pencilTouch = touches.first(where: { LaserPointerOverlayView.acceptsTouchType($0.type) }) else {
             state = .failed
             return
         }
-        guard let first = touches.first else {
-            state = .failed
-            return
-        }
-        trackedTouch = first
-        latestCoalescedTouches = [first]
+        StylusActivityTracker.shared.beginStylusTouch(source: self)
+        trackedTouch = pencilTouch
+        latestCoalescedTouches = [pencilTouch]
         state = .began
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        if (event.allTouches?.count ?? touches.count) > 1 {
-            trackedTouch = nil
-            latestCoalescedTouches.removeAll()
-            state = .cancelled
-            return
-        }
-        if let tracked = trackedTouch, touches.contains(tracked) {
-            latestCoalescedTouches = event.coalescedTouches(for: tracked) ?? [tracked]
-            state = .changed
-        }
+        guard let tracked = trackedTouch, touches.contains(tracked) else { return }
+        StylusActivityTracker.shared.recordStylusActivity(source: self)
+        latestCoalescedTouches = event.coalescedTouches(for: tracked) ?? [tracked]
+        state = .changed
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -548,20 +547,25 @@ private final class LaserTouchGesture: UIGestureRecognizer {
         if let tracked = trackedTouch, touches.contains(tracked) {
             latestCoalescedTouches = [tracked]
             trackedTouch = nil
+            StylusActivityTracker.shared.endStylusTouch(source: self)
             state = .ended
         }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
-        trackedTouch = nil
-        latestCoalescedTouches.removeAll()
-        state = .cancelled
+        if let tracked = trackedTouch, touches.contains(tracked) {
+            trackedTouch = nil
+            latestCoalescedTouches.removeAll()
+            StylusActivityTracker.shared.endStylusTouch(source: self)
+            state = .cancelled
+        }
     }
 
     override func reset() {
         super.reset()
         trackedTouch = nil
         latestCoalescedTouches.removeAll()
+        StylusActivityTracker.shared.endStylusTouch(source: self)
     }
 }
