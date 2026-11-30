@@ -41,8 +41,8 @@ struct SettingsView: View {
 
                 Section("Apple Pencil & Ink") {
                     Toggle("Draw with Apple Pencil Only", isOn: $bindableSettings.pencilOnlyDrawing)
-                    Picker("Thumb & Palm Rejection", selection: $bindableSettings.thumbRejectionSensitivity) {
-                        ForEach(ThumbRejectionSensitivity.allCases) { level in
+                    Picker("Palm Rejection", selection: $bindableSettings.palmRejectionSensitivity) {
+                        ForEach(PalmRejectionSensitivity.allCases) { level in
                             Text(level.displayName).tag(level)
                         }
                     }

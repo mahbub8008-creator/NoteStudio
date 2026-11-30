@@ -57,7 +57,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         pdfView.addGestureRecognizer(doubleTap)
         context.coordinator.doubleTapGesture = doubleTap
 
-        ThumbRejectionGestureRecognizer.installIfNeeded(on: pdfView)
+        PalmRejectionGestureRecognizer.installIfNeeded(on: pdfView)
         context.coordinator.attachScrollLockIfNeeded(to: pdfView)
 
         loadDocumentAsync(into: pdfView, coordinator: context.coordinator)
@@ -500,7 +500,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
 
         @MainActor
         func attachScrollLockIfNeeded(to pdfView: PDFView) {
-            ThumbRejectionGestureRecognizer.installIfNeeded(on: pdfView)
+            PalmRejectionGestureRecognizer.installIfNeeded(on: pdfView)
             guard let scrollView = PDFAnnotatedCanvasView.enclosingScrollView(in: pdfView) else { return }
             scrollView.alwaysBounceHorizontal = false
             scrollView.isDirectionalLockEnabled = true
@@ -741,7 +741,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         ) -> Bool {
             if gestureRecognizer === doubleTapGesture || otherGestureRecognizer === doubleTapGesture {
                 let other = (gestureRecognizer === doubleTapGesture) ? otherGestureRecognizer : gestureRecognizer
-                if other is ThumbRejectionGestureRecognizer {
+                if other is PalmRejectionGestureRecognizer {
                     return false
                 }
                 if let otherTap = other as? UITapGestureRecognizer, otherTap.numberOfTapsRequired == 2 {

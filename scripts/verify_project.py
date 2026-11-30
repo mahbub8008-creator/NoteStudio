@@ -32,7 +32,7 @@ EXPECTED_FILES = [
     "NoteStudio/Services/ShapeAndInkProcessor.swift",
     "NoteStudio/Services/PDFService.swift",
     "NoteStudio/Services/OfficeImportService.swift",
-    "NoteStudio/Services/ThumbRejectionEngine.swift",
+    "NoteStudio/Services/PalmRejectionEngine.swift",
     "NoteStudio/Views/Library/SubjectSidebarView.swift",
     "NoteStudio/Views/Library/NoteCardView.swift",
     "NoteStudio/Views/Library/LibrarySplitView.swift",

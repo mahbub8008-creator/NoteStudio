@@ -185,7 +185,7 @@ enum ToolbarDockPosition: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 }
 
-enum ThumbRejectionSensitivity: String, Codable, CaseIterable, Identifiable, Sendable {
+enum PalmRejectionSensitivity: String, Codable, CaseIterable, Identifiable, Sendable {
     case off
     case low
     case medium

@@ -193,13 +193,11 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
             if touch.type == .pencil { return true }
             if self.pencilOnly { return false }
             guard touch.type == .direct else { return true }
-            return ThumbTouchClassifier.evaluateDirectTouch(
-                sensitivity: AppSettings.shared.thumbRejectionSensitivity,
+            return PalmTouchClassifier.evaluateDirectTouch(
+                sensitivity: AppSettings.shared.palmRejectionSensitivity,
                 location: pt,
                 startLocation: pt,
-                bounds: self.bounds,
                 majorRadius: touch.majorRadius,
-                elapsed: 0,
                 isStylusWriting: StylusActivityTracker.shared.isStylusWriting()
             ) != .reject
         }

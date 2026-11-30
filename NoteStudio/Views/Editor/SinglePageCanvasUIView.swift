@@ -113,10 +113,10 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         var current = superview
         while let view = current {
             if let scrollView = view as? UIScrollView, !(scrollView is PKCanvasView) {
-                let hasGuard = (scrollView.gestureRecognizers?.contains { $0 is ThumbRejectionGestureRecognizer } ?? false)
-                    || (scrollView.superview?.gestureRecognizers?.contains { $0 is ThumbRejectionGestureRecognizer } ?? false)
+                let hasGuard = (scrollView.gestureRecognizers?.contains { $0 is PalmRejectionGestureRecognizer } ?? false)
+                    || (scrollView.superview?.gestureRecognizers?.contains { $0 is PalmRejectionGestureRecognizer } ?? false)
                 if !hasGuard {
-                    ThumbRejectionGestureRecognizer.installIfNeeded(on: scrollView)
+                    PalmRejectionGestureRecognizer.installIfNeeded(on: scrollView)
                 }
                 break
             }
@@ -129,13 +129,11 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         if pencilOnlyDrawing { return false }
         guard touch.type == .direct else { return true }
         let loc = touch.location(in: self)
-        return ThumbTouchClassifier.evaluateDirectTouch(
-            sensitivity: AppSettings.shared.thumbRejectionSensitivity,
+        return PalmTouchClassifier.evaluateDirectTouch(
+            sensitivity: AppSettings.shared.palmRejectionSensitivity,
             location: loc,
             startLocation: loc,
-            bounds: bounds,
             majorRadius: touch.majorRadius,
-            elapsed: 0,
             isStylusWriting: StylusActivityTracker.shared.isStylusWriting()
         ) != .reject
     }
@@ -933,7 +931,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         if gestureRecognizer === doubleTapFitGesture || otherGestureRecognizer === doubleTapFitGesture {
-            if gestureRecognizer is ThumbRejectionGestureRecognizer || otherGestureRecognizer is ThumbRejectionGestureRecognizer {
+            if gestureRecognizer is PalmRejectionGestureRecognizer || otherGestureRecognizer is PalmRejectionGestureRecognizer {
                 return false
             }
             return true

@@ -886,8 +886,8 @@ struct CustomPencilToolbar: View {
                     .onChange(of: settings.pencilOnlyDrawing) { _, newValue in
                         session.updateDrawingPolicy(pencilOnly: newValue)
                     }
-                Picker("Thumb Rejection", selection: $bindableSettings.thumbRejectionSensitivity) {
-                    ForEach(ThumbRejectionSensitivity.allCases) { level in
+                Picker("Palm Rejection", selection: $bindableSettings.palmRejectionSensitivity) {
+                    ForEach(PalmRejectionSensitivity.allCases) { level in
                         Text(level.displayName).tag(level)
                     }
                 }

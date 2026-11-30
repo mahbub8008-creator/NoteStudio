@@ -35,116 +35,54 @@ final class StylusActivityTracker {
     }
 }
 
-struct ThumbTouchClassifier {
+struct PalmTouchClassifier {
     enum Decision: Equatable, Sendable {
         case allow
         case pending
         case reject
     }
 
-    struct Profile: Sendable {
-        let palmMajorRadius: CGFloat
-        let edgeGripInset: CGFloat
-        let edgeThumbMajorRadius: CGFloat
-        let edgeDwellSeconds: CFTimeInterval
-
-        static func forSensitivity(_ sensitivity: ThumbRejectionSensitivity) -> Profile? {
-            switch sensitivity {
-            case .off:
-                return nil
-            case .low:
-                return Profile(
-                    palmMajorRadius: 29.0,
-                    edgeGripInset: 18.0,
-                    edgeThumbMajorRadius: 17.5,
-                    edgeDwellSeconds: 0.16
-                )
-            case .medium:
-                return Profile(
-                    palmMajorRadius: 23.0,
-                    edgeGripInset: 28.0,
-                    edgeThumbMajorRadius: 14.0,
-                    edgeDwellSeconds: 0.12
-                )
-            case .high:
-                return Profile(
-                    palmMajorRadius: 18.5,
-                    edgeGripInset: 38.0,
-                    edgeThumbMajorRadius: 10.5,
-                    edgeDwellSeconds: 0.09
-                )
-            }
+    static func palmRadiusThreshold(for sensitivity: PalmRejectionSensitivity) -> CGFloat? {
+        switch sensitivity {
+        case .off: return nil
+        case .low: return 42.0
+        case .medium: return 34.0
+        case .high: return 28.0
         }
     }
 
-    static func isInEdgeGripZone(point: CGPoint, bounds: CGRect, inset: CGFloat) -> Bool {
-        guard bounds.width > 0, bounds.height > 0, inset > 0 else { return false }
-        let nearLeft = (point.x - bounds.minX) <= inset
-        let nearRight = (bounds.maxX - point.x) <= inset
-        let nearBottom = (bounds.maxY - point.y) <= inset
-        return nearLeft || nearRight || nearBottom
-    }
-
-    static func isNearHorizontalGripEdge(point: CGPoint, bounds: CGRect, inset: CGFloat) -> Bool {
-        guard bounds.width > 0, inset > 0 else { return false }
-        let nearLeft = (point.x - bounds.minX) <= inset
-        let nearRight = (bounds.maxX - point.x) <= inset
-        return nearLeft || nearRight
-    }
-
-    // ponytail: radius + bezel-zone heuristic; calibrate thresholds per device if needed
+    // ponytail: active-stylus + broad palm majorRadius heuristic; calibrate thresholds if needed
     static func evaluateDirectTouch(
-        sensitivity: ThumbRejectionSensitivity,
+        sensitivity: PalmRejectionSensitivity,
         location: CGPoint,
         startLocation: CGPoint,
-        bounds: CGRect,
         majorRadius: CGFloat,
-        elapsed: CFTimeInterval,
         isStylusWriting: Bool
     ) -> Decision {
-        guard let profile = Profile.forSensitivity(sensitivity),
-              bounds.width > 0,
-              bounds.height > 0 else {
+        guard let palmRadius = palmRadiusThreshold(for: sensitivity) else {
             return .allow
         }
         if isStylusWriting {
             return .reject
         }
-        if majorRadius >= profile.palmMajorRadius {
+        if majorRadius >= palmRadius {
             return .reject
         }
-        let startedInEdge = isInEdgeGripZone(point: startLocation, bounds: bounds, inset: profile.edgeGripInset)
-        if startedInEdge && majorRadius >= profile.edgeThumbMajorRadius {
-            return .reject
-        }
-        let dx = location.x - startLocation.x
-        let dy = location.y - startLocation.y
-        let dist = hypot(dx, dy)
-        if dist < 8.0 {
-            if startedInEdge && elapsed >= profile.edgeDwellSeconds {
-                return .reject
-            }
-            return .pending
-        }
-        if isNearHorizontalGripEdge(point: startLocation, bounds: bounds, inset: profile.edgeGripInset) && abs(dx) > abs(dy) {
-            return .reject
-        }
-        return .allow
+        let dist = hypot(location.x - startLocation.x, location.y - startLocation.y)
+        return dist < 6.0 ? .pending : .allow
     }
 }
 
-final class ThumbRejectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
-    var sensitivityProvider: () -> ThumbRejectionSensitivity = { AppSettings.shared.thumbRejectionSensitivity }
+final class PalmRejectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    var sensitivityProvider: () -> PalmRejectionSensitivity = { AppSettings.shared.palmRejectionSensitivity }
 
     private struct TrackedDirectTouch {
         let touch: UITouch
         let startLocation: CGPoint
-        let startTime: CFTimeInterval
         var maxRadius: CGFloat
     }
 
     private var trackedTouches: [ObjectIdentifier: TrackedDirectTouch] = [:]
-    private var dwellTimer: Timer?
 
     convenience init() {
         self.init(target: nil, action: nil)
@@ -159,17 +97,13 @@ final class ThumbRejectionGestureRecognizer: UIGestureRecognizer, UIGestureRecog
         delegate = self
     }
 
-    deinit {
-        dwellTimer?.invalidate()
-    }
-
     @MainActor
     @discardableResult
-    static func installIfNeeded(on view: UIView) -> ThumbRejectionGestureRecognizer {
-        if let existing = view.gestureRecognizers?.first(where: { $0 is ThumbRejectionGestureRecognizer }) as? ThumbRejectionGestureRecognizer {
+    static func installIfNeeded(on view: UIView) -> PalmRejectionGestureRecognizer {
+        if let existing = view.gestureRecognizers?.first(where: { $0 is PalmRejectionGestureRecognizer }) as? PalmRejectionGestureRecognizer {
             return existing
         }
-        let recognizer = ThumbRejectionGestureRecognizer()
+        let recognizer = PalmRejectionGestureRecognizer()
         view.addGestureRecognizer(recognizer)
         return recognizer
     }
@@ -180,14 +114,12 @@ final class ThumbRejectionGestureRecognizer: UIGestureRecognizer, UIGestureRecog
             state = .failed
             return
         }
-        let now = CACurrentMediaTime()
         for touch in touches where touch.type == .direct {
             let id = ObjectIdentifier(touch)
             if trackedTouches[id] == nil {
                 trackedTouches[id] = TrackedDirectTouch(
                     touch: touch,
                     startLocation: touch.location(in: hostView),
-                    startTime: now,
                     maxRadius: touch.majorRadius
                 )
             }
@@ -198,13 +130,13 @@ final class ThumbRejectionGestureRecognizer: UIGestureRecognizer, UIGestureRecog
             }
             return
         }
-        evaluateTrackedTouches(now: now)
+        evaluateTrackedTouches()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
         guard !trackedTouches.isEmpty else { return }
-        evaluateTrackedTouches(now: CACurrentMediaTime())
+        evaluateTrackedTouches()
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -213,8 +145,6 @@ final class ThumbRejectionGestureRecognizer: UIGestureRecognizer, UIGestureRecog
             trackedTouches.removeValue(forKey: ObjectIdentifier(touch))
         }
         if trackedTouches.isEmpty {
-            dwellTimer?.invalidate()
-            dwellTimer = nil
             state = (state == .possible) ? .failed : .ended
         }
     }
@@ -225,35 +155,27 @@ final class ThumbRejectionGestureRecognizer: UIGestureRecognizer, UIGestureRecog
             trackedTouches.removeValue(forKey: ObjectIdentifier(touch))
         }
         if trackedTouches.isEmpty {
-            dwellTimer?.invalidate()
-            dwellTimer = nil
             state = (state == .possible) ? .failed : .cancelled
         }
     }
 
     override func reset() {
         super.reset()
-        dwellTimer?.invalidate()
-        dwellTimer = nil
         trackedTouches.removeAll()
     }
 
-    private func evaluateTrackedTouches(now: CFTimeInterval) {
+    private func evaluateTrackedTouches() {
         guard let hostView = view else { return }
         let sensitivity = sensitivityProvider()
-        guard let profile = ThumbTouchClassifier.Profile.forSensitivity(sensitivity) else {
-            dwellTimer?.invalidate()
-            dwellTimer = nil
+        guard PalmTouchClassifier.palmRadiusThreshold(for: sensitivity) != nil else {
             if state == .possible {
                 state = .failed
             }
             return
         }
 
-        let bounds = hostView.bounds
-        let stylusWriting = StylusActivityTracker.shared.isStylusWriting(now: now)
+        let stylusWriting = StylusActivityTracker.shared.isStylusWriting()
         var allAllowed = !trackedTouches.isEmpty
-        var needsEdgeDwellTimer = false
 
         for (id, entry) in trackedTouches {
             let currentLoc = entry.touch.location(in: hostView)
@@ -261,47 +183,26 @@ final class ThumbRejectionGestureRecognizer: UIGestureRecognizer, UIGestureRecog
             if maxRadius != entry.maxRadius {
                 trackedTouches[id]?.maxRadius = maxRadius
             }
-            let decision = ThumbTouchClassifier.evaluateDirectTouch(
+            let decision = PalmTouchClassifier.evaluateDirectTouch(
                 sensitivity: sensitivity,
                 location: currentLoc,
                 startLocation: entry.startLocation,
-                bounds: bounds,
                 majorRadius: maxRadius,
-                elapsed: max(0, now - entry.startTime),
                 isStylusWriting: stylusWriting
             )
             switch decision {
             case .reject:
-                dwellTimer?.invalidate()
-                dwellTimer = nil
                 state = (state == .possible) ? .began : .changed
                 return
             case .pending:
                 allAllowed = false
-                if ThumbTouchClassifier.isInEdgeGripZone(point: entry.startLocation, bounds: bounds, inset: profile.edgeGripInset) {
-                    needsEdgeDwellTimer = true
-                }
             case .allow:
                 break
             }
         }
 
-        if state == .possible {
-            if allAllowed {
-                dwellTimer?.invalidate()
-                dwellTimer = nil
-                state = .failed
-            } else if needsEdgeDwellTimer && dwellTimer == nil {
-                let delay = max(0.02, profile.edgeDwellSeconds + 0.005)
-                dwellTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        guard let self else { return }
-                        self.dwellTimer = nil
-                        guard self.state == .possible, !self.trackedTouches.isEmpty else { return }
-                        self.evaluateTrackedTouches(now: CACurrentMediaTime())
-                    }
-                }
-            }
+        if state == .possible && allAllowed {
+            state = .failed
         }
     }
 
