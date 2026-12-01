@@ -61,6 +61,26 @@ struct SingleNotePackageManifest: Codable {
 struct NoteViewState: Codable, Equatable {
     var lastPageIndex: Int
     var lastPageID: UUID?
+    var zoomScale: Double?
+    var usesAutoScale: Bool?
+    var viewportAnchorX: Double?
+    var viewportAnchorY: Double?
+
+    init(
+        lastPageIndex: Int,
+        lastPageID: UUID? = nil,
+        zoomScale: Double? = nil,
+        usesAutoScale: Bool? = nil,
+        viewportAnchorX: Double? = nil,
+        viewportAnchorY: Double? = nil
+    ) {
+        self.lastPageIndex = lastPageIndex
+        self.lastPageID = lastPageID
+        self.zoomScale = zoomScale
+        self.usesAutoScale = usesAutoScale
+        self.viewportAnchorX = viewportAnchorX
+        self.viewportAnchorY = viewportAnchorY
+    }
 }
 
 struct WorkspaceSessionState: Codable, Equatable {
@@ -333,19 +353,58 @@ final class NoteFileStore {
         return max(0, min(state.lastPageIndex, pages.count - 1))
     }
 
-    func saveLastPageIndex(_ pageIndex: Int, pageID: UUID?, for noteID: UUID) {
-        let clamped = max(0, pageIndex)
-        let state = NoteViewState(lastPageIndex: clamped, lastPageID: pageID)
+    func saveViewState(_ state: NoteViewState, for noteID: UUID) {
+        var normalized = state
+        normalized.lastPageIndex = max(0, state.lastPageIndex)
 
         viewStateLock.lock()
-        viewStateCache[noteID] = state
+        if viewStateCache[noteID] == normalized {
+            viewStateLock.unlock()
+            return
+        }
+        viewStateCache[noteID] = normalized
         viewStateLock.unlock()
 
         try? ensureNoteDirectories(for: noteID)
         let url = viewStateURL(for: noteID)
-        if let data = try? encoder.encode(state) {
+        if let data = try? encoder.encode(normalized) {
             try? data.write(to: url, options: .atomic)
         }
+    }
+
+    func saveLastPageIndex(_ pageIndex: Int, pageID: UUID?, for noteID: UUID) {
+        let clamped = max(0, pageIndex)
+        let existing = loadViewState(for: noteID)
+        let samePage: Bool = {
+            guard let existing else { return false }
+            if let pageID, let existingID = existing.lastPageID {
+                return pageID == existingID
+            }
+            return existing.lastPageIndex == clamped
+        }()
+        let state = NoteViewState(
+            lastPageIndex: clamped,
+            lastPageID: pageID,
+            zoomScale: existing?.zoomScale,
+            usesAutoScale: existing?.usesAutoScale,
+            viewportAnchorX: samePage ? existing?.viewportAnchorX : nil,
+            viewportAnchorY: samePage ? existing?.viewportAnchorY : nil
+        )
+        saveViewState(state, for: noteID)
+    }
+
+    func saveZoomScale(_ zoomScale: Double, for noteID: UUID, pageIndex: Int? = nil, pageID: UUID? = nil) {
+        guard zoomScale.isFinite, zoomScale > 0 else { return }
+        let existing = loadViewState(for: noteID)
+        let state = NoteViewState(
+            lastPageIndex: max(0, pageIndex ?? existing?.lastPageIndex ?? 0),
+            lastPageID: pageID ?? existing?.lastPageID,
+            zoomScale: zoomScale,
+            usesAutoScale: false,
+            viewportAnchorX: existing?.viewportAnchorX,
+            viewportAnchorY: existing?.viewportAnchorY
+        )
+        saveViewState(state, for: noteID)
     }
 
     // MARK: - Workspace Session State (Last Opened Notes)

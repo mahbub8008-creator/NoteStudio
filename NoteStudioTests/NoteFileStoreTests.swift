@@ -329,4 +329,66 @@ final class NoteFileStoreTests: XCTestCase {
         XCTAssertEqual(fallbackRestore.primaryNoteID, id2)
         XCTAssertTrue(fallbackRestore.isPresented)
     }
+
+    func testNoteViewStateZoomViewportRoundTripAndLegacyDecode() throws {
+        let noteID = UUID()
+        let page1 = UUID()
+        let page2 = UUID()
+
+        let saved = NoteViewState(
+            lastPageIndex: 1,
+            lastPageID: page2,
+            zoomScale: 2.35,
+            usesAutoScale: false,
+            viewportAnchorX: 412.5,
+            viewportAnchorY: 288.25
+        )
+        store.saveViewState(saved, for: noteID)
+
+        let freshStore = NoteFileStore(rootURL: tempRoot)
+        let loaded = try XCTUnwrap(freshStore.loadViewState(for: noteID))
+        XCTAssertEqual(loaded, saved)
+
+        // Updating page index on the same page preserves zoom and viewport anchor
+        freshStore.saveLastPageIndex(1, pageID: page2, for: noteID)
+        let samePage = try XCTUnwrap(freshStore.loadViewState(for: noteID))
+        XCTAssertEqual(samePage.zoomScale, 2.35)
+        XCTAssertEqual(samePage.usesAutoScale, false)
+        XCTAssertEqual(samePage.viewportAnchorX, 412.5)
+        XCTAssertEqual(samePage.viewportAnchorY, 288.25)
+
+        // Navigating to a different page keeps zoom scale while clearing stale page anchor
+        freshStore.saveLastPageIndex(0, pageID: page1, for: noteID)
+        let movedPage = try XCTUnwrap(freshStore.loadViewState(for: noteID))
+        XCTAssertEqual(movedPage.lastPageIndex, 0)
+        XCTAssertEqual(movedPage.lastPageID, page1)
+        XCTAssertEqual(movedPage.zoomScale, 2.35)
+        XCTAssertEqual(movedPage.usesAutoScale, false)
+        XCTAssertNil(movedPage.viewportAnchorX)
+        XCTAssertNil(movedPage.viewportAnchorY)
+
+        // saveZoomScale updates zoom while retaining page tracking
+        freshStore.saveZoomScale(1.6, for: noteID, pageIndex: 0, pageID: page1)
+        let updatedZoom = try XCTUnwrap(NoteFileStore(rootURL: tempRoot).loadViewState(for: noteID))
+        XCTAssertEqual(updatedZoom.zoomScale, 1.6)
+        XCTAssertEqual(updatedZoom.lastPageID, page1)
+
+        // Legacy view_state.json (without zoom/anchor fields) decodes cleanly
+        let legacyNoteID = UUID()
+        try store.ensureNoteDirectories(for: legacyNoteID)
+        let legacyJSON = """
+        {
+          "lastPageID": "\(page1.uuidString)",
+          "lastPageIndex": 2
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: store.viewStateURL(for: legacyNoteID))
+        let legacyLoaded = try XCTUnwrap(NoteFileStore(rootURL: tempRoot).loadViewState(for: legacyNoteID))
+        XCTAssertEqual(legacyLoaded.lastPageIndex, 2)
+        XCTAssertEqual(legacyLoaded.lastPageID, page1)
+        XCTAssertNil(legacyLoaded.zoomScale)
+        XCTAssertNil(legacyLoaded.usesAutoScale)
+        XCTAssertNil(legacyLoaded.viewportAnchorX)
+        XCTAssertNil(legacyLoaded.viewportAnchorY)
+    }
 }

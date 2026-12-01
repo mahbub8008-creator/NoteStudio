@@ -480,4 +480,52 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertEqual(AppSettings.clampedToolbarScale(.nan), AppSettings.defaultToolbarScale, accuracy: 0.0001)
         XCTAssertGreaterThan(AppSettings.defaultToolbarScale, 1.0)
     }
+
+    func testToolSettingsPersistAcrossAppRestart() throws {
+        let suiteName = "NoteStudioTests.ToolPersist.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings1 = AppSettings(defaults: defaults)
+        let session1 = EditorSessionController(settings: settings1)
+        session1.penStyle = .fountain
+        session1.penColorHex = "#2563EB"
+        session1.penWidth = 6.5
+        session1.highlighterColorHex = "#5EEB87"
+        session1.highlighterWidth = 28.0
+        session1.highlighterOpacity = 0.55
+        session1.eraserStyle = .bitmap
+        session1.lassoIncludeInk = false
+        session1.lassoIncludeHighlights = true
+        session1.laserColorHex = "#0EA5E9"
+        session1.tapeColorHex = "#10B981"
+        session1.tapePattern = .dotted
+        session1.selectCanvasTool(.highlighter)
+        session1.selectCanvasTool(.pen)
+
+        // Simulate app restart with fresh AppSettings and EditorSessionController reading same UserDefaults
+        let settings2 = AppSettings(defaults: defaults)
+        let session2 = EditorSessionController(settings: settings2)
+
+        XCTAssertEqual(session2.activeCanvasTool, .pen)
+        XCTAssertEqual(session2.previousNonEraserTool, .pen)
+        XCTAssertEqual(session2.toolMode, .draw)
+        XCTAssertEqual(session2.penStyle, .fountain)
+        XCTAssertEqual(session2.penColorHex, "#2563EB")
+        XCTAssertEqual(session2.penWidth, 6.5, accuracy: 0.001)
+        XCTAssertEqual(session2.highlighterColorHex, "#5EEB87")
+        XCTAssertEqual(session2.highlighterWidth, 28.0, accuracy: 0.001)
+        XCTAssertEqual(session2.highlighterOpacity, 0.55, accuracy: 0.001)
+        XCTAssertEqual(session2.eraserStyle, .bitmap)
+        XCTAssertFalse(session2.lassoIncludeInk)
+        XCTAssertTrue(session2.lassoIncludeHighlights)
+        XCTAssertEqual(session2.laserColorHex, "#0EA5E9")
+        XCTAssertEqual(session2.tapeColorHex, "#10B981")
+        XCTAssertEqual(session2.tapePattern, .dotted)
+
+        let pkTool = try XCTUnwrap(session2.currentPKTool as? PKInkingTool)
+        XCTAssertEqual(pkTool.inkType, .fountainPen)
+        XCTAssertEqual(pkTool.color.hexString, "#2563EB")
+        XCTAssertEqual(pkTool.width, 6.5, accuracy: 0.01)
+    }
 }

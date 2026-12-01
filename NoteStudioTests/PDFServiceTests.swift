@@ -365,4 +365,83 @@ final class PDFServiceTests: XCTestCase {
         )
         XCTAssertNil(zoomedX)
     }
+
+    @MainActor
+    func testPDFViewportRestoreHelpersAndAutoScaleDetection() throws {
+        // 1. Auto-scale detection distinguishes native fit from pinched custom zoom
+        XCTAssertTrue(
+            PDFAnnotatedCanvasView.shouldPersistAutoScale(
+                autoScales: true,
+                scaleFactor: 1.36,
+                sizeToFitScaleFactor: 1.362
+            )
+        )
+        XCTAssertFalse(
+            PDFAnnotatedCanvasView.shouldPersistAutoScale(
+                autoScales: true,
+                scaleFactor: 2.5,
+                sizeToFitScaleFactor: 1.36
+            )
+        )
+        XCTAssertFalse(
+            PDFAnnotatedCanvasView.shouldPersistAutoScale(
+                autoScales: false,
+                scaleFactor: 1.36,
+                sizeToFitScaleFactor: 1.36
+            )
+        )
+        XCTAssertFalse(
+            PDFAnnotatedCanvasView.shouldPersistAutoScale(
+                autoScales: true,
+                scaleFactor: .nan,
+                sizeToFitScaleFactor: 1.36
+            )
+        )
+
+        // 2. Zoom clamping
+        XCTAssertEqual(PDFAnnotatedCanvasView.clampedZoomScale(0.01), 0.05, accuracy: 0.0001)
+        XCTAssertEqual(PDFAnnotatedCanvasView.clampedZoomScale(35.0), 20.0, accuracy: 0.0001)
+        XCTAssertEqual(PDFAnnotatedCanvasView.clampedZoomScale(2.4), 2.4, accuracy: 0.0001)
+
+        // 3. Exact viewport offset centering & clamping
+        let visibleBounds = CGRect(x: 0, y: 0, width: 800, height: 1000)
+        let centered = try XCTUnwrap(
+            PDFAnnotatedCanvasView.viewportContentOffset(
+                currentOffset: CGPoint(x: 0, y: 2000),
+                anchorInView: CGPoint(x: 600, y: 750),
+                visibleBounds: visibleBounds,
+                contentSize: CGSize(width: 2000, height: 5000),
+                boundsSize: CGSize(width: 800, height: 1000),
+                adjustedContentInset: .zero
+            )
+        )
+        XCTAssertEqual(centered.x, 200, accuracy: 0.001)
+        XCTAssertEqual(centered.y, 2250, accuracy: 0.001)
+
+        // Clamped when desired offset exceeds scrollable bounds
+        let clampedEdge = try XCTUnwrap(
+            PDFAnnotatedCanvasView.viewportContentOffset(
+                currentOffset: CGPoint(x: 1100, y: 3900),
+                anchorInView: CGPoint(x: 900, y: 1200),
+                visibleBounds: visibleBounds,
+                contentSize: CGSize(width: 2000, height: 5000),
+                boundsSize: CGSize(width: 800, height: 1000),
+                adjustedContentInset: .zero
+            )
+        )
+        XCTAssertEqual(clampedEdge.x, 1200, accuracy: 0.001)
+        XCTAssertEqual(clampedEdge.y, 4000, accuracy: 0.001)
+
+        // Rejects zero-size or non-finite inputs
+        XCTAssertNil(
+            PDFAnnotatedCanvasView.viewportContentOffset(
+                currentOffset: .zero,
+                anchorInView: CGPoint(x: 100, y: 100),
+                visibleBounds: .zero,
+                contentSize: CGSize(width: 1000, height: 1000),
+                boundsSize: .zero,
+                adjustedContentInset: .zero
+            )
+        )
+    }
 }

@@ -723,7 +723,7 @@ struct DocumentPaneView: View {
     let onError: (String) -> Void
 
     @State private var currentPageIndex: Int
-    @State private var zoomScale: CGFloat = 1.0
+    @State private var zoomScale: CGFloat
     @State private var overlaysByPage: [UUID: PageOverlaysPayload] = [:]
     @State private var documentReloadToken: Int = 0
 
@@ -742,6 +742,12 @@ struct DocumentPaneView: View {
         self.onShareURL = onShareURL
         self.onError = onError
         self._currentPageIndex = State(initialValue: NoteFileStore.shared.loadLastPageIndex(for: note))
+        let savedState = NoteFileStore.shared.loadViewState(for: note.id)
+        if note.kind == .blank, let savedZoom = savedState?.zoomScale, savedZoom.isFinite, savedZoom > 0 {
+            self._zoomScale = State(initialValue: min(max(CGFloat(savedZoom), 0.5), 2.5))
+        } else {
+            self._zoomScale = State(initialValue: 1.0)
+        }
     }
 
     private var activePageID: UUID {
@@ -807,6 +813,15 @@ struct DocumentPaneView: View {
             bridge.currentPageIndex = newValue
             persistLastOpenedPage(newValue)
         }
+        .onChange(of: zoomScale) { _, newValue in
+            bridge.zoomScale = newValue
+            if note.kind == .blank {
+                let pages = note.pages
+                let clamped = pages.isEmpty ? 0 : max(0, min(currentPageIndex, pages.count - 1))
+                let pageID = pages.indices.contains(clamped) ? pages[clamped].id : nil
+                NoteFileStore.shared.saveZoomScale(Double(newValue), for: note.id, pageIndex: clamped, pageID: pageID)
+            }
+        }
         .onChange(of: bridge.currentPageIndex) { _, newValue in
             if currentPageIndex != newValue {
                 currentPageIndex = newValue
@@ -818,7 +833,9 @@ struct DocumentPaneView: View {
             }
         }
         .onDisappear {
-            persistLastOpenedPage(currentPageIndex)
+            if note.kind == .blank {
+                persistLastOpenedPage(currentPageIndex)
+            }
         }
     }
 

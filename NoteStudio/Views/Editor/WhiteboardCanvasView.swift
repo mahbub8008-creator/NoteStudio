@@ -15,8 +15,43 @@ struct WhiteboardCanvasView: View {
     let onPersistPageOverlays: (UUID) -> Void
     var onPaneFocused: (() -> Void)? = nil
 
-    @State private var canvasSize = CGSize(width: 2400, height: 2400)
-    @State private var currentZoom: CGFloat = 1.0
+    @State private var canvasSize: CGSize
+    @State private var currentZoom: CGFloat
+
+    init(
+        note: NoteDocument,
+        session: EditorSessionController,
+        toolMode: EditorToolMode,
+        tapeColorHex: String,
+        tapePattern: TapePattern,
+        overlaysByPage: Binding<[UUID: PageOverlaysPayload]>,
+        onPersistPageOverlays: @escaping (UUID) -> Void,
+        onPaneFocused: (() -> Void)? = nil
+    ) {
+        self.note = note
+        self.session = session
+        self.toolMode = toolMode
+        self.tapeColorHex = tapeColorHex
+        self.tapePattern = tapePattern
+        self._overlaysByPage = overlaysByPage
+        self.onPersistPageOverlays = onPersistPageOverlays
+        self.onPaneFocused = onPaneFocused
+
+        let pid = note.pages.first?.id ?? note.id
+        let loaded = NoteFileStore.shared.loadOverlays(noteID: note.id, pageID: pid)
+        if let sz = loaded.whiteboardSize {
+            self._canvasSize = State(initialValue: CGSize(width: max(2400, sz.width), height: max(2400, sz.height)))
+        } else {
+            self._canvasSize = State(initialValue: CGSize(width: 2400, height: 2400))
+        }
+
+        let savedView = NoteFileStore.shared.loadViewState(for: note.id)
+        if let savedZoom = savedView?.zoomScale, savedZoom.isFinite, savedZoom > 0 {
+            self._currentZoom = State(initialValue: min(max(CGFloat(savedZoom), 0.25), 4.0))
+        } else {
+            self._currentZoom = State(initialValue: 1.0)
+        }
+    }
 
     private var pageID: UUID {
         note.pages.first?.id ?? note.id
@@ -157,12 +192,31 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         }
 
         updatePageViewConfig(pageView)
+
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.handleAppWillBackground(_:)),
+            name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.handleAppWillBackground(_:)),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.handleAppWillBackground(_:)),
+            name: UIApplication.willTerminateNotification,
+            object: nil
+        )
+
         DispatchQueue.main.async {
-            session.registerCanvas(pageView.canvasView, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing, makeActive: false)
-            // Center initial viewport
-            let offsetX = max(0, (canvasSize.width - scroll.bounds.width) / 2)
-            let offsetY = max(0, (canvasSize.height - scroll.bounds.height) / 3)
-            scroll.setContentOffset(CGPoint(x: offsetX, y: offsetY), animated: false)
+            MainActor.assumeIsolated {
+                session.registerCanvas(pageView.canvasView, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing, makeActive: false)
+                context.coordinator.restoreInitialViewportIfNeeded(in: scroll)
+            }
         }
 
         return scroll
@@ -184,8 +238,18 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
             host.rootView = makeOverlayView()
             host.view.isUserInteractionEnabled = (toolMode != .draw)
         }
-        if abs(scrollView.zoomScale - currentZoom) > 0.01, currentZoom == 1.0 {
+        if !context.coordinator.hasRestoredInitialViewport {
+            context.coordinator.restoreInitialViewportIfNeeded(in: scrollView)
+        } else if abs(scrollView.zoomScale - currentZoom) > 0.01, currentZoom == 1.0 {
             scrollView.setZoomScale(1.0, animated: true)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: UIScrollView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator)
+        coordinator.saveCurrentViewportState()
+        if let pageView = coordinator.pageView {
+            coordinator.parent.session.unregisterCanvas(pageView.canvasView, singlePageView: pageView)
         }
     }
 
@@ -213,9 +277,81 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         weak var pageView: SinglePageCanvasUIView?
         weak var doubleTapGesture: UITapGestureRecognizer?
         var overlayHost: UIHostingController<OverlayCanvasLayer>?
+        var hasRestoredInitialViewport = false
 
         init(parent: WhiteboardScrollRepresentable) {
             self.parent = parent
+        }
+
+        @MainActor
+        func restoreInitialViewportIfNeeded(in scroll: UIScrollView) {
+            guard !hasRestoredInitialViewport,
+                  scroll.bounds.width > 1,
+                  scroll.bounds.height > 1 else {
+                return
+            }
+            hasRestoredInitialViewport = true
+
+            if let saved = NoteFileStore.shared.loadViewState(for: parent.noteID) {
+                if let savedZoom = saved.zoomScale, savedZoom.isFinite, savedZoom > 0 {
+                    let clampedZoom = min(max(CGFloat(savedZoom), scroll.minimumZoomScale), scroll.maximumZoomScale)
+                    scroll.setZoomScale(clampedZoom, animated: false)
+                    parent.currentZoom = clampedZoom
+                }
+                if let anchorX = saved.viewportAnchorX,
+                   let anchorY = saved.viewportAnchorY,
+                   anchorX.isFinite,
+                   anchorY.isFinite {
+                    let scale = scroll.zoomScale
+                    let desired = CGPoint(
+                        x: CGFloat(anchorX) * scale - scroll.bounds.width * 0.5,
+                        y: CGFloat(anchorY) * scale - scroll.bounds.height * 0.5
+                    )
+                    let clamped = PDFAnnotatedCanvasView.clampedContentOffset(
+                        desired,
+                        contentSize: scroll.contentSize,
+                        boundsSize: scroll.bounds.size,
+                        adjustedContentInset: scroll.adjustedContentInset
+                    )
+                    scroll.setContentOffset(clamped, animated: false)
+                    return
+                }
+            }
+
+            let offsetX = max(0, (scroll.contentSize.width - scroll.bounds.width) / 2)
+            let offsetY = max(0, (scroll.contentSize.height - scroll.bounds.height) / 3)
+            scroll.setContentOffset(CGPoint(x: offsetX, y: offsetY), animated: false)
+        }
+
+        @MainActor
+        func saveCurrentViewportState() {
+            guard hasRestoredInitialViewport,
+                  let scroll = scrollView,
+                  scroll.bounds.width > 1,
+                  scroll.bounds.height > 1,
+                  scroll.zoomScale.isFinite,
+                  scroll.zoomScale > 0 else {
+                return
+            }
+            let centerX = (scroll.contentOffset.x + scroll.bounds.width * 0.5) / scroll.zoomScale
+            let centerY = (scroll.contentOffset.y + scroll.bounds.height * 0.5) / scroll.zoomScale
+            guard centerX.isFinite, centerY.isFinite else { return }
+
+            let state = NoteViewState(
+                lastPageIndex: 0,
+                lastPageID: parent.pageID,
+                zoomScale: Double(scroll.zoomScale),
+                usesAutoScale: false,
+                viewportAnchorX: Double(centerX),
+                viewportAnchorY: Double(centerY)
+            )
+            NoteFileStore.shared.saveViewState(state, for: parent.noteID)
+        }
+
+        @objc func handleAppWillBackground(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                saveCurrentViewportState()
+            }
         }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? {
@@ -224,6 +360,33 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
             parent.currentZoom = scrollView.zoomScale
+        }
+
+        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+            MainActor.assumeIsolated {
+                parent.currentZoom = scrollView.zoomScale
+                saveCurrentViewportState()
+            }
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate {
+                MainActor.assumeIsolated {
+                    saveCurrentViewportState()
+                }
+            }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            MainActor.assumeIsolated {
+                saveCurrentViewportState()
+            }
+        }
+
+        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+            MainActor.assumeIsolated {
+                saveCurrentViewportState()
+            }
         }
 
         @objc func handleDoubleTapFitToWindow(_ recognizer: UITapGestureRecognizer) {

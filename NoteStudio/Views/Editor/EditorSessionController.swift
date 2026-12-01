@@ -75,124 +75,202 @@ enum CustomCanvasTool: String, CaseIterable, Identifiable {
 
 @Observable
 final class EditorSessionController {
+    private let settings: AppSettings
     private let registeredCanvases = NSHashTable<PKCanvasView>.weakObjects()
     private let registeredPageViews = NSHashTable<SinglePageCanvasUIView>.weakObjects()
     weak var activeCanvasView: PKCanvasView?
     weak var activeSinglePageView: SinglePageCanvasUIView?
 
-    var activeCanvasTool: CustomCanvasTool = .pen {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    private(set) var previousNonEraserTool: CustomCanvasTool = .pen
-
-    var toolMode: EditorToolMode = .draw {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var penStyle: CustomPenStyle = .pen {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var penColorHex: String = "#111827" {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var penWidth: CGFloat = 3.5 {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var highlighterColorHex: String = "#FFE600" {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var highlighterWidth: CGFloat = 20.0 {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var highlighterOpacity: CGFloat = 0.42 {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var highlighterTipStyle: HighlightTipStyle = AppSettings.shared.highlighterTipStyle {
+    var activeCanvasTool: CustomCanvasTool {
         didSet {
-            AppSettings.shared.highlighterTipStyle = highlighterTipStyle
+            settings.activeCanvasTool = activeCanvasTool
             applyCurrentToolToAllCanvases()
         }
     }
 
-    var highlighterStraightLineMode: Bool = AppSettings.shared.highlighterStraightLineMode {
+    private(set) var previousNonEraserTool: CustomCanvasTool {
         didSet {
-            AppSettings.shared.highlighterStraightLineMode = highlighterStraightLineMode
+            settings.previousNonEraserTool = previousNonEraserTool
+        }
+    }
+
+    var toolMode: EditorToolMode {
+        didSet {
+            settings.toolMode = toolMode
             applyCurrentToolToAllCanvases()
         }
     }
 
-    var eraserStyle: EraserStyle = .vector {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var eraserTarget: EraserTarget = AppSettings.shared.eraserTarget {
+    var penStyle: CustomPenStyle {
         didSet {
-            AppSettings.shared.eraserTarget = eraserTarget
+            settings.penStyle = penStyle
             applyCurrentToolToAllCanvases()
         }
     }
 
-    var eraserWidth: CGFloat = CGFloat(AppSettings.shared.eraserWidth) {
+    var penColorHex: String {
         didSet {
-            AppSettings.shared.eraserWidth = Double(eraserWidth)
+            settings.penColorHex = penColorHex
             applyCurrentToolToAllCanvases()
         }
     }
 
-    var lassoMode: LassoMode = AppSettings.shared.lassoMode {
+    var penWidth: CGFloat {
         didSet {
-            AppSettings.shared.lassoMode = lassoMode
+            settings.penWidth = Double(penWidth)
             applyCurrentToolToAllCanvases()
         }
     }
 
-    var lassoIncludeInk: Bool = true {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var lassoIncludeHighlights: Bool = true {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var laserStyle: LaserPointerStyle = AppSettings.shared.laserStyle {
+    var highlighterColorHex: String {
         didSet {
-            AppSettings.shared.laserStyle = laserStyle
+            settings.highlighterColorHex = highlighterColorHex
             applyCurrentToolToAllCanvases()
         }
     }
 
-    var laserColorHex: String = "#FF2D55" {
-        didSet { applyCurrentToolToAllCanvases() }
-    }
-
-    var laserSize: CGFloat = CGFloat(AppSettings.shared.laserSize) {
+    var highlighterWidth: CGFloat {
         didSet {
-            AppSettings.shared.laserSize = Double(laserSize)
+            settings.highlighterWidth = Double(highlighterWidth)
             applyCurrentToolToAllCanvases()
         }
     }
 
-    var laserTrailDuration: Double = AppSettings.shared.laserTrailDuration {
+    var highlighterOpacity: CGFloat {
         didSet {
-            AppSettings.shared.laserTrailDuration = laserTrailDuration
+            settings.highlighterOpacity = Double(highlighterOpacity)
             applyCurrentToolToAllCanvases()
         }
     }
 
-    var tapeColorHex: String = "#F59E0B"
-    var tapePattern: TapePattern = .striped
+    var highlighterTipStyle: HighlightTipStyle {
+        didSet {
+            settings.highlighterTipStyle = highlighterTipStyle
+            applyCurrentToolToAllCanvases()
+        }
+    }
 
-    var customColors: [String] = AppSettings.shared.customToolColors
+    var highlighterStraightLineMode: Bool {
+        didSet {
+            settings.highlighterStraightLineMode = highlighterStraightLineMode
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var eraserStyle: EraserStyle {
+        didSet {
+            settings.eraserStyle = eraserStyle
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var eraserTarget: EraserTarget {
+        didSet {
+            settings.eraserTarget = eraserTarget
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var eraserWidth: CGFloat {
+        didSet {
+            settings.eraserWidth = Double(eraserWidth)
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var lassoMode: LassoMode {
+        didSet {
+            settings.lassoMode = lassoMode
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var lassoIncludeInk: Bool {
+        didSet {
+            settings.lassoIncludeInk = lassoIncludeInk
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var lassoIncludeHighlights: Bool {
+        didSet {
+            settings.lassoIncludeHighlights = lassoIncludeHighlights
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var laserStyle: LaserPointerStyle {
+        didSet {
+            settings.laserStyle = laserStyle
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var laserColorHex: String {
+        didSet {
+            settings.laserColorHex = laserColorHex
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var laserSize: CGFloat {
+        didSet {
+            settings.laserSize = Double(laserSize)
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var laserTrailDuration: Double {
+        didSet {
+            settings.laserTrailDuration = laserTrailDuration
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var tapeColorHex: String {
+        didSet {
+            settings.tapeColorHex = tapeColorHex
+        }
+    }
+
+    var tapePattern: TapePattern {
+        didSet {
+            settings.tapePattern = tapePattern
+        }
+    }
+
+    var customColors: [String]
 
     var isRulerActive: Bool = false {
         didSet { applyCurrentToolToAllCanvases() }
+    }
+
+    init(settings: AppSettings = .shared) {
+        self.settings = settings
+        self.activeCanvasTool = settings.activeCanvasTool
+        self.previousNonEraserTool = settings.previousNonEraserTool
+        self.toolMode = settings.toolMode
+        self.penStyle = settings.penStyle
+        self.penColorHex = settings.penColorHex
+        self.penWidth = CGFloat(settings.penWidth)
+        self.highlighterColorHex = settings.highlighterColorHex
+        self.highlighterWidth = CGFloat(settings.highlighterWidth)
+        self.highlighterOpacity = CGFloat(settings.highlighterOpacity)
+        self.highlighterTipStyle = settings.highlighterTipStyle
+        self.highlighterStraightLineMode = settings.highlighterStraightLineMode
+        self.eraserStyle = settings.eraserStyle
+        self.eraserTarget = settings.eraserTarget
+        self.eraserWidth = CGFloat(settings.eraserWidth)
+        self.lassoMode = settings.lassoMode
+        self.lassoIncludeInk = settings.lassoIncludeInk
+        self.lassoIncludeHighlights = settings.lassoIncludeHighlights
+        self.laserStyle = settings.laserStyle
+        self.laserColorHex = settings.laserColorHex
+        self.laserSize = CGFloat(settings.laserSize)
+        self.laserTrailDuration = settings.laserTrailDuration
+        self.tapeColorHex = settings.tapeColorHex
+        self.tapePattern = settings.tapePattern
+        self.customColors = settings.customToolColors
     }
 
     var currentPKTool: PKTool {
@@ -259,7 +337,7 @@ final class EditorSessionController {
         canvasView.drawingPolicy = pencilOnly ? .pencilOnly : .anyInput
         canvasView.tool = currentPKTool
         canvasView.isRulerActive = isRulerActive
-        singlePageView?.applySessionConfig(session: self, settings: AppSettings.shared)
+        singlePageView?.applySessionConfig(session: self, settings: settings)
         if makeActive || activeCanvasView == nil {
             activeCanvasView = canvasView
             if let singlePageView {
@@ -291,7 +369,7 @@ final class EditorSessionController {
             canvas.isRulerActive = isRulerActive
         }
         for pageView in registeredPageViews.allObjects {
-            pageView.applySessionConfig(session: self, settings: AppSettings.shared)
+            pageView.applySessionConfig(session: self, settings: settings)
         }
     }
 
@@ -336,6 +414,6 @@ final class EditorSessionController {
             updated = Array(updated.prefix(6))
         }
         customColors = updated
-        AppSettings.shared.customToolColors = updated
+        settings.customToolColors = updated
     }
 }

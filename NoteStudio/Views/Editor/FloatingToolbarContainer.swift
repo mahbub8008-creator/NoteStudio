@@ -199,6 +199,13 @@ struct FloatingToolbarContainer: View {
                             }
                         }
                     },
+                    onDragCancelled: {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            dragStartCenter = nil
+                            dragTranslation = .zero
+                            isDragging = false
+                        }
+                    },
                     onSnapFeedback: onSnapFeedback
                 )
                 .background(

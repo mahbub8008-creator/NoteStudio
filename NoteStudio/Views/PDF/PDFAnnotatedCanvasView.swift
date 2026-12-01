@@ -58,6 +58,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         context.coordinator.doubleTapGesture = doubleTap
 
         PalmRejectionGestureRecognizer.installIfNeeded(on: pdfView)
+        context.coordinator.observePDFViewBoundsIfNeeded(pdfView)
         context.coordinator.attachScrollLockIfNeeded(to: pdfView)
 
         loadDocumentAsync(into: pdfView, coordinator: context.coordinator)
@@ -80,12 +81,31 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             name: .PDFViewAnnotationHit,
             object: pdfView
         )
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.handleAppWillBackground(_:)),
+            name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.handleAppWillBackground(_:)),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.handleAppWillBackground(_:)),
+            name: UIApplication.willTerminateNotification,
+            object: nil
+        )
         return pdfView
     }
 
     func updateUIView(_ pdfView: PDFView, context: Context) {
         context.coordinator.parent = self
         if context.coordinator.lastReloadToken != documentReloadToken {
+            context.coordinator.saveCurrentViewportState()
             context.coordinator.lastReloadToken = documentReloadToken
             for (_, container) in context.coordinator.overlayContainers {
                 session.unregisterCanvas(container.canvasContainer.canvasView, singlePageView: container.canvasContainer)
@@ -101,27 +121,20 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
            context.coordinator.lastNavigatedPageIndex != currentPageIndex {
             context.coordinator.lastNavigatedPageIndex = currentPageIndex
             pdfView.go(to: targetPage)
+            context.coordinator.scheduleViewportStateSave()
         }
 
+        context.coordinator.observePDFViewBoundsIfNeeded(pdfView)
         context.coordinator.attachScrollLockIfNeeded(to: pdfView)
         context.coordinator.refreshVisibleContainersIfNeeded()
     }
 
     static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
+        coordinator.viewportSaveWorkItem?.cancel()
+        coordinator.viewportSaveWorkItem = nil
+        coordinator.saveCurrentViewportState()
         coordinator.detachScrollLock()
-        if !coordinator.isApplyingInitialPage,
-           let doc = uiView.document,
-           let current = uiView.currentPage {
-            let idx = doc.index(for: current)
-            if idx != NSNotFound, coordinator.parent.note.pages.indices.contains(idx) {
-                NoteFileStore.shared.saveLastPageIndex(
-                    idx,
-                    pageID: coordinator.parent.note.pages[idx].id,
-                    for: coordinator.parent.note.id
-                )
-            }
-        }
         coordinator.loadGeneration += 1
         coordinator.formSaveWorkItem?.cancel()
         coordinator.flushAllDirtyOverlayDrawings()
@@ -139,7 +152,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         coordinator.lastReloadToken = documentReloadToken
         coordinator.loadGeneration += 1
         let expectedGen = coordinator.loadGeneration
-        let url = NoteFileStore.shared.sourcePDFURL(for: note.id)
+        let noteID = note.id
+        let url = NoteFileStore.shared.sourcePDFURL(for: noteID)
 
         coordinator.loadingIndicator?.startAnimating()
 
@@ -152,6 +166,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                     coordinator.loadingIndicator?.stopAnimating()
                     guard let loadedDoc = box.document else { return }
 
+                    let savedState = NoteFileStore.shared.loadViewState(for: noteID)
                     let targetIdx = loadedDoc.pageCount > 0
                         ? max(0, min(coordinator.parent.currentPageIndex, loadedDoc.pageCount - 1))
                         : 0
@@ -159,52 +174,13 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                     coordinator.isApplyingInitialPage = true
                     pdfView.document = loadedDoc
 
-                    if loadedDoc.pageCount > 0, let page = loadedDoc.page(at: targetIdx) {
-                        coordinator.lastNavigatedPageIndex = targetIdx
-                        pdfView.layoutIfNeeded()
-                        pdfView.layoutDocumentView()
-                        pdfView.go(to: page)
-                        coordinator.attachScrollLockIfNeeded(to: pdfView)
-                        coordinator.enforceHorizontalLockIfNeeded()
-
-                        if targetIdx == 0 {
-                            DispatchQueue.main.async {
-                                MainActor.assumeIsolated {
-                                    if coordinator.loadGeneration == expectedGen {
-                                        coordinator.isApplyingInitialPage = false
-                                        coordinator.attachScrollLockIfNeeded(to: pdfView)
-                                        coordinator.enforceHorizontalLockIfNeeded()
-                                    }
-                                }
-                            }
-                        } else {
-                            DispatchQueue.main.async {
-                                MainActor.assumeIsolated {
-                                    guard coordinator.loadGeneration == expectedGen else { return }
-                                    pdfView.layoutIfNeeded()
-                                    if let p = pdfView.document?.page(at: targetIdx), pdfView.currentPage !== p {
-                                        pdfView.go(to: p)
-                                    }
-                                    coordinator.attachScrollLockIfNeeded(to: pdfView)
-                                    coordinator.enforceHorizontalLockIfNeeded()
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
-                                        MainActor.assumeIsolated {
-                                            guard coordinator.loadGeneration == expectedGen else { return }
-                                            if let p = pdfView.document?.page(at: targetIdx), pdfView.currentPage !== p {
-                                                pdfView.go(to: p)
-                                            }
-                                            coordinator.lastNavigatedPageIndex = targetIdx
-                                            coordinator.isApplyingInitialPage = false
-                                            if coordinator.parent.currentPageIndex != targetIdx {
-                                                coordinator.parent.currentPageIndex = targetIdx
-                                            }
-                                            coordinator.attachScrollLockIfNeeded(to: pdfView)
-                                            coordinator.enforceHorizontalLockIfNeeded()
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if loadedDoc.pageCount > 0 {
+                        coordinator.beginInitialViewportRestore(
+                            savedState: savedState,
+                            targetPageIndex: targetIdx,
+                            expectedGen: expectedGen,
+                            in: pdfView
+                        )
                     } else {
                         coordinator.isApplyingInitialPage = false
                         coordinator.attachScrollLockIfNeeded(to: pdfView)
@@ -310,6 +286,50 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         return min(max(desiredX, minX), maxX)
     }
 
+    static func clampedZoomScale(_ scale: CGFloat) -> CGFloat {
+        min(max(scale, 0.05), 20.0)
+    }
+
+    static func shouldPersistAutoScale(
+        autoScales: Bool,
+        scaleFactor: CGFloat,
+        sizeToFitScaleFactor: CGFloat,
+        tolerance: CGFloat = 0.01
+    ) -> Bool {
+        guard autoScales,
+              scaleFactor.isFinite, scaleFactor > 0,
+              sizeToFitScaleFactor.isFinite, sizeToFitScaleFactor > 0 else {
+            return false
+        }
+        return abs(scaleFactor - sizeToFitScaleFactor) <= tolerance
+    }
+
+    static func viewportContentOffset(
+        currentOffset: CGPoint,
+        anchorInView: CGPoint,
+        visibleBounds: CGRect,
+        contentSize: CGSize,
+        boundsSize: CGSize,
+        adjustedContentInset: UIEdgeInsets
+    ) -> CGPoint? {
+        guard currentOffset.x.isFinite, currentOffset.y.isFinite,
+              anchorInView.x.isFinite, anchorInView.y.isFinite,
+              visibleBounds.width > 0, visibleBounds.height > 0,
+              boundsSize.width > 0, boundsSize.height > 0 else {
+            return nil
+        }
+        let desired = CGPoint(
+            x: currentOffset.x + (anchorInView.x - visibleBounds.midX),
+            y: currentOffset.y + (anchorInView.y - visibleBounds.midY)
+        )
+        return clampedContentOffset(
+            desired,
+            contentSize: contentSize,
+            boundsSize: boundsSize,
+            adjustedContentInset: adjustedContentInset
+        )
+    }
+
     static func enclosingScrollView(in pdfView: PDFView) -> UIScrollView? {
         var current = pdfView.documentView?.superview
         while let view = current, view !== pdfView {
@@ -330,13 +350,19 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         weak var observedScrollView: UIScrollView?
         var contentOffsetObservation: NSKeyValueObservation?
         var boundsObservation: NSKeyValueObservation?
+        var pdfViewBoundsObservation: NSKeyValueObservation?
         var isLockingHorizontalOffset = false
         var isApplyingInitialPage = false
+        var hasAppliedInitialViewport = false
+        var pendingInitialViewState: NoteViewState?
+        var pendingInitialPageIndex: Int = 0
+        var pendingRestoreGeneration: Int = 0
         var lastReloadToken: Int = -1
         var lastNavigatedPageIndex: Int = 0
         var loadGeneration: Int = 0
         var hasDirtyPDFFormAnnotations = false
         var formSaveWorkItem: DispatchWorkItem?
+        var viewportSaveWorkItem: DispatchWorkItem?
         var overlayContainers: [UUID: PDFPageOverlayContainer] = [:]
 
         private var lastConfiguredToolMode: EditorToolMode?
@@ -499,6 +525,284 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         }
 
         @MainActor
+        func observePDFViewBoundsIfNeeded(_ pdfView: PDFView) {
+            guard pdfViewBoundsObservation == nil else { return }
+            pdfViewBoundsObservation = pdfView.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let pdfView = self.pdfView else { return }
+                    if self.isApplyingInitialPage, !self.hasAppliedInitialViewport {
+                        self.attemptDeferredInitialViewportRestore(in: pdfView)
+                    } else {
+                        self.enforceHorizontalLockIfNeeded()
+                    }
+                }
+            }
+        }
+
+        @MainActor
+        func beginInitialViewportRestore(
+            savedState: NoteViewState?,
+            targetPageIndex: Int,
+            expectedGen: Int,
+            in pdfView: PDFView
+        ) {
+            pendingInitialViewState = savedState
+            pendingInitialPageIndex = targetPageIndex
+            pendingRestoreGeneration = expectedGen
+            hasAppliedInitialViewport = false
+            isApplyingInitialPage = true
+
+            if applyInitialViewportStateIfReady(in: pdfView) {
+                hasAppliedInitialViewport = true
+                scheduleInitialRestoreSettlement(expectedGen: expectedGen, in: pdfView)
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, let pdfView = self.pdfView,
+                              self.loadGeneration == expectedGen,
+                              self.isApplyingInitialPage,
+                              !self.hasAppliedInitialViewport else { return }
+                        self.attemptDeferredInitialViewportRestore(in: pdfView)
+                    }
+                }
+            }
+        }
+
+        @MainActor
+        private func attemptDeferredInitialViewportRestore(in pdfView: PDFView) {
+            guard isApplyingInitialPage,
+                  !hasAppliedInitialViewport,
+                  loadGeneration == pendingRestoreGeneration else { return }
+            if applyInitialViewportStateIfReady(in: pdfView) {
+                hasAppliedInitialViewport = true
+                scheduleInitialRestoreSettlement(expectedGen: pendingRestoreGeneration, in: pdfView)
+            }
+        }
+
+        @MainActor
+        private func scheduleInitialRestoreSettlement(expectedGen: Int, in pdfView: PDFView) {
+            let hasSavedViewport = (pendingInitialPageIndex > 0)
+                || (pendingInitialViewState?.zoomScale != nil)
+                || (pendingInitialViewState?.viewportAnchorX != nil && pendingInitialViewState?.viewportAnchorY != nil)
+
+            if !hasSavedViewport {
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, let pdfView = self.pdfView, self.loadGeneration == expectedGen else { return }
+                        self.isApplyingInitialPage = false
+                        self.pendingInitialViewState = nil
+                        self.attachScrollLockIfNeeded(to: pdfView)
+                        self.enforceHorizontalLockIfNeeded()
+                    }
+                }
+                return
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let pdfView = self.pdfView,
+                          self.loadGeneration == expectedGen,
+                          self.isApplyingInitialPage else { return }
+                    if self.isUserInteracting(with: pdfView) {
+                        self.cancelInitialViewportRestore()
+                        return
+                    }
+                    _ = self.applyInitialViewportStateIfReady(in: pdfView)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self, let pdfView = self.pdfView,
+                                  self.loadGeneration == expectedGen,
+                                  self.isApplyingInitialPage else { return }
+                            if !self.isUserInteracting(with: pdfView) {
+                                _ = self.applyInitialViewportStateIfReady(in: pdfView)
+                            }
+                            let finalPageIdx = self.pendingInitialPageIndex
+                            self.lastNavigatedPageIndex = finalPageIdx
+                            self.isApplyingInitialPage = false
+                            self.pendingInitialViewState = nil
+                            if self.parent.currentPageIndex != finalPageIdx {
+                                self.parent.currentPageIndex = finalPageIdx
+                            }
+                            self.attachScrollLockIfNeeded(to: pdfView)
+                            self.enforceHorizontalLockIfNeeded()
+                        }
+                    }
+                }
+            }
+        }
+
+        @MainActor
+        @discardableResult
+        func applyInitialViewportStateIfReady(in pdfView: PDFView) -> Bool {
+            guard let doc = pdfView.document, doc.pageCount > 0 else { return false }
+            let visibleBounds = pdfView.bounds.inset(by: pdfView.safeAreaInsets)
+            let centerRect = (visibleBounds.width > 1 && visibleBounds.height > 1) ? visibleBounds : pdfView.bounds
+            guard centerRect.width > 1, centerRect.height > 1 else { return false }
+
+            let targetIdx = max(0, min(pendingInitialPageIndex, doc.pageCount - 1))
+            guard let targetPage = doc.page(at: targetIdx) else { return false }
+
+            lastNavigatedPageIndex = targetIdx
+            pdfView.layoutIfNeeded()
+            pdfView.layoutDocumentView()
+
+            let saved = pendingInitialViewState
+            if let savedZoom = saved?.zoomScale, savedZoom.isFinite, savedZoom > 0 {
+                if saved?.usesAutoScale == true {
+                    pdfView.autoScales = true
+                } else {
+                    let clampedScale = PDFAnnotatedCanvasView.clampedZoomScale(CGFloat(savedZoom))
+                    let fitScale = pdfView.scaleFactorForSizeToFit
+                    let requiredMin = (fitScale.isFinite && fitScale > 0)
+                        ? min(clampedScale, fitScale)
+                        : clampedScale
+                    pdfView.autoScales = false
+                    if pdfView.minScaleFactor > requiredMin {
+                        pdfView.minScaleFactor = requiredMin
+                    }
+                    if pdfView.maxScaleFactor < clampedScale {
+                        pdfView.maxScaleFactor = clampedScale
+                    }
+                    pdfView.scaleFactor = clampedScale
+                }
+                pdfView.layoutIfNeeded()
+                pdfView.layoutDocumentView()
+            }
+
+            if pdfView.currentPage !== targetPage {
+                pdfView.go(to: targetPage)
+            }
+
+            if let savedZoom = saved?.zoomScale, savedZoom.isFinite, savedZoom > 0, saved?.usesAutoScale != true {
+                let clampedScale = PDFAnnotatedCanvasView.clampedZoomScale(CGFloat(savedZoom))
+                if pdfView.autoScales {
+                    pdfView.autoScales = false
+                }
+                if abs(pdfView.scaleFactor - clampedScale) > 0.001 {
+                    pdfView.scaleFactor = clampedScale
+                    pdfView.layoutIfNeeded()
+                }
+            }
+
+            let anchorMatchesTargetPage: Bool = {
+                guard let savedID = saved?.lastPageID else { return true }
+                let pages = parent.note.pages
+                return pages.indices.contains(targetIdx) && pages[targetIdx].id == savedID
+            }()
+
+            if anchorMatchesTargetPage,
+               let anchorX = saved?.viewportAnchorX,
+               let anchorY = saved?.viewportAnchorY,
+               anchorX.isFinite,
+               anchorY.isFinite,
+               let scrollView = PDFAnnotatedCanvasView.enclosingScrollView(in: pdfView) {
+                scrollView.layoutIfNeeded()
+                let anchorInView = pdfView.convert(CGPoint(x: anchorX, y: anchorY), from: targetPage)
+                if let targetOffset = PDFAnnotatedCanvasView.viewportContentOffset(
+                    currentOffset: scrollView.contentOffset,
+                    anchorInView: anchorInView,
+                    visibleBounds: centerRect,
+                    contentSize: scrollView.contentSize,
+                    boundsSize: scrollView.bounds.size,
+                    adjustedContentInset: scrollView.adjustedContentInset
+                ),
+                   abs(scrollView.contentOffset.x - targetOffset.x) > 0.5
+                    || abs(scrollView.contentOffset.y - targetOffset.y) > 0.5 {
+                    isLockingHorizontalOffset = true
+                    scrollView.setContentOffset(targetOffset, animated: false)
+                    isLockingHorizontalOffset = false
+                }
+            }
+
+            attachScrollLockIfNeeded(to: pdfView)
+            enforceHorizontalLockIfNeeded()
+            return true
+        }
+
+        @MainActor
+        private func cancelInitialViewportRestore() {
+            isApplyingInitialPage = false
+            pendingInitialViewState = nil
+        }
+
+        @MainActor
+        private func isUserInteracting(with pdfView: PDFView) -> Bool {
+            guard let scrollView = observedScrollView ?? PDFAnnotatedCanvasView.enclosingScrollView(in: pdfView) else {
+                return false
+            }
+            return scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating || scrollView.isZooming
+        }
+
+        @MainActor
+        func scheduleViewportStateSave(delay: TimeInterval = 0.2) {
+            guard !isApplyingInitialPage else { return }
+            viewportSaveWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.saveCurrentViewportState()
+                }
+            }
+            viewportSaveWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+
+        @MainActor
+        func saveCurrentViewportState() {
+            viewportSaveWorkItem?.cancel()
+            viewportSaveWorkItem = nil
+            guard !isApplyingInitialPage,
+                  let pdfView,
+                  let doc = pdfView.document,
+                  doc.pageCount > 0,
+                  pdfView.bounds.width > 1,
+                  pdfView.bounds.height > 1 else {
+                return
+            }
+
+            let visibleBounds = pdfView.bounds.inset(by: pdfView.safeAreaInsets)
+            let centerRect = (visibleBounds.width > 1 && visibleBounds.height > 1) ? visibleBounds : pdfView.bounds
+            let viewCenter = CGPoint(x: centerRect.midX, y: centerRect.midY)
+
+            guard let anchorPage = pdfView.page(for: viewCenter, nearest: true) ?? pdfView.currentPage else {
+                return
+            }
+            let idx = doc.index(for: anchorPage)
+            guard idx != NSNotFound else { return }
+
+            let pageID = parent.note.pages.indices.contains(idx) ? parent.note.pages[idx].id : nil
+            let scale = pdfView.scaleFactor
+            guard scale.isFinite, scale > 0 else { return }
+
+            let usesAutoScale = PDFAnnotatedCanvasView.shouldPersistAutoScale(
+                autoScales: pdfView.autoScales,
+                scaleFactor: scale,
+                sizeToFitScaleFactor: pdfView.scaleFactorForSizeToFit
+            )
+
+            let anchorOnPage = pdfView.convert(viewCenter, to: anchorPage)
+            let anchorX = anchorOnPage.x.isFinite ? Double(anchorOnPage.x) : nil
+            let anchorY = anchorOnPage.y.isFinite ? Double(anchorOnPage.y) : nil
+
+            let state = NoteViewState(
+                lastPageIndex: idx,
+                lastPageID: pageID,
+                zoomScale: Double(scale),
+                usesAutoScale: usesAutoScale,
+                viewportAnchorX: anchorX,
+                viewportAnchorY: anchorY
+            )
+            NoteFileStore.shared.saveViewState(state, for: parent.note.id)
+        }
+
+        @objc func handleAppWillBackground(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                saveCurrentViewportState()
+                flushAllDirtyOverlayDrawings()
+                savePDFAnnotationsToDiskIfDirty()
+            }
+        }
+
+        @MainActor
         func attachScrollLockIfNeeded(to pdfView: PDFView) {
             PalmRejectionGestureRecognizer.installIfNeeded(on: pdfView)
             guard let scrollView = PDFAnnotatedCanvasView.enclosingScrollView(in: pdfView) else { return }
@@ -511,7 +815,18 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 observedScrollView = scrollView
                 contentOffsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
                     MainActor.assumeIsolated {
-                        self?.enforceHorizontalLockIfNeeded()
+                        guard let self else { return }
+                        if self.isApplyingInitialPage {
+                            if let pdfView = self.pdfView, self.isUserInteracting(with: pdfView) {
+                                self.cancelInitialViewportRestore()
+                            } else {
+                                return
+                            }
+                        }
+                        self.enforceHorizontalLockIfNeeded()
+                        if !self.isLockingHorizontalOffset {
+                            self.scheduleViewportStateSave()
+                        }
                     }
                 }
                 boundsObservation = scrollView.observe(\.bounds, options: [.new]) { [weak self] _, _ in
@@ -528,6 +843,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             contentOffsetObservation = nil
             boundsObservation?.invalidate()
             boundsObservation = nil
+            pdfViewBoundsObservation?.invalidate()
+            pdfViewBoundsObservation = nil
             observedScrollView = nil
         }
 
@@ -575,8 +892,16 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         @objc func handleScaleChanged(_ notification: Notification) {
             MainActor.assumeIsolated {
                 guard let pdfView else { return }
+                if isApplyingInitialPage {
+                    if isUserInteracting(with: pdfView) {
+                        cancelInitialViewportRestore()
+                    } else {
+                        return
+                    }
+                }
                 attachScrollLockIfNeeded(to: pdfView)
                 enforceHorizontalLockIfNeeded()
+                scheduleViewportStateSave()
                 DispatchQueue.main.async { [weak self] in
                     MainActor.assumeIsolated {
                         self?.enforceHorizontalLockIfNeeded()
@@ -598,6 +923,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 }
                 attachScrollLockIfNeeded(to: pdfView)
                 enforceHorizontalLockIfNeeded()
+                scheduleViewportStateSave()
             }
         }
 
@@ -672,6 +998,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 }
 
                 pdfView.autoScales = false
+                cancelInitialViewportRestore()
                 UIView.animate(
                     withDuration: 0.24,
                     delay: 0,
@@ -707,6 +1034,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                             }
                             self?.attachScrollLockIfNeeded(to: pdfView)
                             self?.enforceHorizontalLockIfNeeded()
+                            self?.saveCurrentViewportState()
                         }
                     }
                 )

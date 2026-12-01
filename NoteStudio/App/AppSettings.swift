@@ -5,7 +5,7 @@ import Observation
 final class AppSettings {
     static let shared = AppSettings()
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
 
     var defaultTemplate: PaperTemplate {
         didSet { defaults.set(defaultTemplate.rawValue, forKey: Keys.defaultTemplate) }
@@ -119,6 +119,66 @@ final class AppSettings {
         didSet { defaults.set(hideStatusBar, forKey: Keys.hideStatusBar) }
     }
 
+    var activeCanvasTool: CustomCanvasTool {
+        didSet { defaults.set(activeCanvasTool.rawValue, forKey: Keys.activeCanvasTool) }
+    }
+
+    var previousNonEraserTool: CustomCanvasTool {
+        didSet { defaults.set(previousNonEraserTool.rawValue, forKey: Keys.previousNonEraserTool) }
+    }
+
+    var toolMode: EditorToolMode {
+        didSet { defaults.set(toolMode.rawValue, forKey: Keys.toolMode) }
+    }
+
+    var penStyle: CustomPenStyle {
+        didSet { defaults.set(penStyle.rawValue, forKey: Keys.penStyle) }
+    }
+
+    var penColorHex: String {
+        didSet { defaults.set(penColorHex, forKey: Keys.penColorHex) }
+    }
+
+    var penWidth: Double {
+        didSet { defaults.set(penWidth, forKey: Keys.penWidth) }
+    }
+
+    var highlighterColorHex: String {
+        didSet { defaults.set(highlighterColorHex, forKey: Keys.highlighterColorHex) }
+    }
+
+    var highlighterWidth: Double {
+        didSet { defaults.set(highlighterWidth, forKey: Keys.highlighterWidth) }
+    }
+
+    var highlighterOpacity: Double {
+        didSet { defaults.set(highlighterOpacity, forKey: Keys.highlighterOpacity) }
+    }
+
+    var eraserStyle: EraserStyle {
+        didSet { defaults.set(eraserStyle.rawValue, forKey: Keys.eraserStyle) }
+    }
+
+    var lassoIncludeInk: Bool {
+        didSet { defaults.set(lassoIncludeInk, forKey: Keys.lassoIncludeInk) }
+    }
+
+    var lassoIncludeHighlights: Bool {
+        didSet { defaults.set(lassoIncludeHighlights, forKey: Keys.lassoIncludeHighlights) }
+    }
+
+    var laserColorHex: String {
+        didSet { defaults.set(laserColorHex, forKey: Keys.laserColorHex) }
+    }
+
+    var tapeColorHex: String {
+        didSet { defaults.set(tapeColorHex, forKey: Keys.tapeColorHex) }
+    }
+
+    var tapePattern: TapePattern {
+        didSet { defaults.set(tapePattern.rawValue, forKey: Keys.tapePattern) }
+    }
+
     private enum Keys {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
@@ -146,10 +206,50 @@ final class AppSettings {
         static let toolbarContextRowExpanded = "settings.toolbarContextRowExpanded"
         static let keepScreenAwake = "settings.keepScreenAwake"
         static let hideStatusBar = "settings.hideStatusBar"
+        static let activeCanvasTool = "settings.activeCanvasTool"
+        static let previousNonEraserTool = "settings.previousNonEraserTool"
+        static let toolMode = "settings.toolMode"
+        static let penStyle = "settings.penStyle"
+        static let penColorHex = "settings.penColorHex"
+        static let penWidth = "settings.penWidth"
+        static let highlighterColorHex = "settings.highlighterColorHex"
+        static let highlighterWidth = "settings.highlighterWidth"
+        static let highlighterOpacity = "settings.highlighterOpacity"
+        static let eraserStyle = "settings.eraserStyle"
+        static let lassoIncludeInk = "settings.lassoIncludeInk"
+        static let lassoIncludeHighlights = "settings.lassoIncludeHighlights"
+        static let laserColorHex = "settings.laserColorHex"
+        static let tapeColorHex = "settings.tapeColorHex"
+        static let tapePattern = "settings.tapePattern"
         static let didAlignTopToolbarRowV1 = "settings.didAlignTopToolbarRowV1"
     }
 
-    init() {
+    private static func loadDouble(
+        from defaults: UserDefaults,
+        key: String,
+        default defaultValue: Double,
+        range: ClosedRange<Double>
+    ) -> Double {
+        guard defaults.object(forKey: key) != nil else { return defaultValue }
+        let value = defaults.double(forKey: key)
+        guard value.isFinite else { return defaultValue }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    private static func loadNonEmptyString(
+        from defaults: UserDefaults,
+        key: String,
+        default defaultValue: String
+    ) -> String {
+        if let value = defaults.string(forKey: key), !value.isEmpty {
+            return value
+        }
+        return defaultValue
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+
         let tmplRaw = defaults.string(forKey: Keys.defaultTemplate) ?? PaperTemplate.ruledNarrow.rawValue
         self.defaultTemplate = PaperTemplate(rawValue: tmplRaw) ?? .ruledNarrow
 
@@ -259,6 +359,42 @@ final class AppSettings {
 
         self.keepScreenAwake = defaults.bool(forKey: Keys.keepScreenAwake)
         self.hideStatusBar = defaults.bool(forKey: Keys.hideStatusBar)
+
+        let activeToolRaw = defaults.string(forKey: Keys.activeCanvasTool) ?? CustomCanvasTool.pen.rawValue
+        self.activeCanvasTool = CustomCanvasTool(rawValue: activeToolRaw) ?? .pen
+
+        let prevToolRaw = defaults.string(forKey: Keys.previousNonEraserTool) ?? CustomCanvasTool.pen.rawValue
+        let parsedPrevTool = CustomCanvasTool(rawValue: prevToolRaw) ?? .pen
+        self.previousNonEraserTool = (parsedPrevTool == .eraser || parsedPrevTool == .laser) ? .pen : parsedPrevTool
+
+        let toolModeRaw = defaults.string(forKey: Keys.toolMode) ?? EditorToolMode.draw.rawValue
+        self.toolMode = EditorToolMode(rawValue: toolModeRaw) ?? .draw
+
+        let penStyleRaw = defaults.string(forKey: Keys.penStyle) ?? CustomPenStyle.pen.rawValue
+        self.penStyle = CustomPenStyle(rawValue: penStyleRaw) ?? .pen
+
+        self.penColorHex = AppSettings.loadNonEmptyString(from: defaults, key: Keys.penColorHex, default: "#111827")
+        self.penWidth = AppSettings.loadDouble(from: defaults, key: Keys.penWidth, default: 3.5, range: 0.5...30.0)
+
+        self.highlighterColorHex = AppSettings.loadNonEmptyString(from: defaults, key: Keys.highlighterColorHex, default: "#FFE600")
+        self.highlighterWidth = AppSettings.loadDouble(from: defaults, key: Keys.highlighterWidth, default: 20.0, range: 4.0...64.0)
+        self.highlighterOpacity = AppSettings.loadDouble(from: defaults, key: Keys.highlighterOpacity, default: 0.42, range: 0.10...0.90)
+
+        let eraserStyleRaw = defaults.string(forKey: Keys.eraserStyle) ?? EraserStyle.vector.rawValue
+        self.eraserStyle = EraserStyle(rawValue: eraserStyleRaw) ?? .vector
+
+        self.lassoIncludeInk = defaults.object(forKey: Keys.lassoIncludeInk) == nil
+            ? true
+            : defaults.bool(forKey: Keys.lassoIncludeInk)
+        self.lassoIncludeHighlights = defaults.object(forKey: Keys.lassoIncludeHighlights) == nil
+            ? true
+            : defaults.bool(forKey: Keys.lassoIncludeHighlights)
+
+        self.laserColorHex = AppSettings.loadNonEmptyString(from: defaults, key: Keys.laserColorHex, default: "#FF2D55")
+        self.tapeColorHex = AppSettings.loadNonEmptyString(from: defaults, key: Keys.tapeColorHex, default: "#F59E0B")
+
+        let tapePatternRaw = defaults.string(forKey: Keys.tapePattern) ?? TapePattern.striped.rawValue
+        self.tapePattern = TapePattern(rawValue: tapePatternRaw) ?? .striped
 
         if defaults.object(forKey: Keys.toolbarScale) == nil {
             self.toolbarScale = AppSettings.defaultToolbarScale

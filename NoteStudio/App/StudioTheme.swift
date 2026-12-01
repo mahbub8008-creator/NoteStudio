@@ -115,12 +115,14 @@ private struct StudioFloatingSurfaceModifier: ViewModifier {
                         ),
                         lineWidth: 1
                     )
+                    .allowsHitTesting(false)
             )
             .overlay(
                 shape.strokeBorder(
                     isHighlighted ? StudioTheme.accentBorder : StudioTheme.border,
                     lineWidth: isHighlighted ? 1.5 : 1
                 )
+                .allowsHitTesting(false)
             )
             .shadow(color: StudioTheme.shadow, radius: shadowRadius, x: 0, y: 4)
     }
@@ -144,12 +146,14 @@ private struct StudioFloatingCapsuleModifier: ViewModifier {
                         ),
                         lineWidth: 1
                     )
+                    .allowsHitTesting(false)
             )
             .overlay(
                 Capsule().strokeBorder(
                     isHighlighted ? StudioTheme.accentBorder : StudioTheme.border,
                     lineWidth: isHighlighted ? 1.5 : 1
                 )
+                .allowsHitTesting(false)
             )
             .shadow(color: StudioTheme.shadow, radius: shadowRadius, x: 0, y: 3)
     }
