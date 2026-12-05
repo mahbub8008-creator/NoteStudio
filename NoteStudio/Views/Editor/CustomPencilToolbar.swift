@@ -684,15 +684,39 @@ struct CustomPencilToolbar: View {
                     )
                 }
                 hairlineDivider(vertical: true)
+                HStack(spacing: 5 * s) {
+                    ForEach(penWidths, id: \.self) { w in
+                        sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.laserSize - w) < 0.8) {
+                            session.laserSize = w
+                        }
+                    }
+                }
+                hairlineDivider(vertical: true)
                 HStack(spacing: 4 * s) {
-                    ForEach(LaserPointerStyle.allCases) { style in
+                    let quickDurations: [Double] = [1.0, 3.0, 5.0]
+                    let isCustomDuration = !quickDurations.contains { abs(session.laserTrailDuration - $0) < 0.15 }
+                    ForEach(quickDurations, id: \.self) { sec in
+                        compactChip("\(Int(sec))s", isSelected: abs(session.laserTrailDuration - sec) < 0.15) {
+                            session.laserTrailDuration = sec
+                        }
+                    }
+                    if isCustomDuration {
                         compactPillButton(
-                            title: style.displayName,
-                            systemImage: style.iconName,
-                            isSelected: session.laserStyle == style,
+                            title: formatLaserDuration(session.laserTrailDuration),
+                            systemImage: "timer",
+                            isSelected: true,
                             accentColor: Color(hex: session.laserColorHex)
                         ) {
-                            session.laserStyle = style
+                            showLaserPopover = true
+                        }
+                    } else {
+                        compactIconButton(
+                            systemName: "timer",
+                            label: "Custom Laser Vanish Time",
+                            isSelected: showLaserPopover,
+                            size: CGSize(width: 24, height: 24)
+                        ) {
+                            showLaserPopover = true
                         }
                     }
                 }
@@ -708,15 +732,13 @@ struct CustomPencilToolbar: View {
                         }
                     }
                 }
-                if session.lassoMode == .box {
-                    hairlineDivider(vertical: true)
-                    HStack(spacing: 4 * s) {
-                        compactChip("Ink", isSelected: session.lassoIncludeInk) {
-                            session.lassoIncludeInk.toggle()
-                        }
-                        compactChip("HL", isSelected: session.lassoIncludeHighlights) {
-                            session.lassoIncludeHighlights.toggle()
-                        }
+                hairlineDivider(vertical: true)
+                HStack(spacing: 4 * s) {
+                    compactChip("Ink", isSelected: session.lassoIncludeInk) {
+                        session.lassoIncludeInk.toggle()
+                    }
+                    compactChip("HL", isSelected: session.lassoIncludeHighlights) {
+                        session.lassoIncludeHighlights.toggle()
                     }
                 }
             } else if session.activeCanvasTool == .eraser {
@@ -827,15 +849,18 @@ struct CustomPencilToolbar: View {
                     set: { session.laserColorHex = $0 }
                 )
                 hairlineDivider(vertical: false)
-                ForEach(LaserPointerStyle.allCases) { style in
-                    compactIconButton(
-                        systemName: style.iconName,
-                        label: style.displayName,
-                        isSelected: session.laserStyle == style,
-                        size: CGSize(width: 26, height: 26)
-                    ) {
-                        session.laserStyle = style
+                ForEach(penWidths, id: \.self) { w in
+                    sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.laserSize - w) < 0.8) {
+                        session.laserSize = w
                     }
+                }
+                compactIconButton(
+                    systemName: "timer",
+                    label: "Laser Vanish Time",
+                    isSelected: showLaserPopover,
+                    size: CGSize(width: 26, height: 26)
+                ) {
+                    showLaserPopover = true
                 }
             } else if session.activeCanvasTool == .lasso {
                 ForEach(LassoMode.allCases) { mode in
@@ -1125,40 +1150,23 @@ struct CustomPencilToolbar: View {
                 .pickerStyle(.segmented)
             }
 
-            if session.lassoMode == .box {
-                Section("Box Selection Targets") {
-                    Toggle("Include Ink Strokes", isOn: $bindableSession.lassoIncludeInk)
-                    Toggle("Include Highlights", isOn: $bindableSession.lassoIncludeHighlights)
-                    Text("Drag a rectangle around ink or highlights to move, resize, recolor, duplicate, or delete.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Section {
-                    Text("Draw a freeform loop around ink strokes to move, copy, or delete them.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+            Section("Selection Targets") {
+                Toggle("Include Ink Strokes", isOn: $bindableSession.lassoIncludeInk)
+                Toggle("Include Highlights", isOn: $bindableSession.lassoIncludeHighlights)
+                Text("Select any region to copy a screenshot to the clipboard, or select ink and highlights to move, resize, recolor, duplicate, or delete.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .scrollContentBackground(.hidden)
         .background(StudioTheme.canvas)
-        .frame(width: 310, height: 260)
+        .frame(width: 310, height: 270)
     }
 
     private var laserPopover: some View {
         @Bindable var bindableSession = session
 
         return Form {
-            Section("Laser Style") {
-                Picker("Style", selection: $bindableSession.laserStyle) {
-                    ForEach(LaserPointerStyle.allCases) { style in
-                        Label(style.displayName, systemImage: style.iconName).tag(style)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-
             Section("Laser Color") {
                 HStack(spacing: 14) {
                     ForEach(laserColors, id: \.self) { hex in
@@ -1178,31 +1186,63 @@ struct CustomPencilToolbar: View {
                 }
             }
 
-            Section("Pointer Size & Timing") {
+            Section("Monoline Stroke & Vanish Time") {
                 VStack(alignment: .leading) {
                     HStack {
-                        Text("Pointer Size")
+                        Text("Stroke Width")
                         Spacer()
-                        Text("\(Int(session.laserSize)) pt").foregroundStyle(.secondary)
+                        Text(String(format: "%.1f pt", session.laserSize)).foregroundStyle(.secondary)
                     }
-                    Slider(value: $bindableSession.laserSize, in: 8...24, step: 1)
+                    Slider(value: $bindableSession.laserSize, in: 1...20, step: 0.5)
                 }
 
-                if session.laserStyle != .dot {
-                    VStack(alignment: .leading) {
-                        HStack {
-                            Text("Trail Duration")
-                            Spacer()
-                            Text(String(format: "%.1f s", session.laserTrailDuration)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach([1.0, 2.0, 3.0, 5.0, 10.0], id: \.self) { preset in
+                        Button {
+                            session.laserTrailDuration = preset
+                        } label: {
+                            Text("\(Int(preset))s")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(
+                                    abs(session.laserTrailDuration - preset) < 0.15 ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
+                                    in: Capsule()
+                                )
                         }
-                        Slider(value: $bindableSession.laserTrailDuration, in: 0.4...2.5, step: 0.1)
+                        .buttonStyle(.plain)
                     }
                 }
+
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text("Vanish After Lift")
+                        Spacer()
+                        Text(formatLaserDuration(session.laserTrailDuration)).foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: $bindableSession.laserTrailDuration,
+                        in: AppSettings.laserVanishDurationRange,
+                        step: 0.5
+                    )
+                }
+
+                Text("Draws like a monoline pen and stays visible while Apple Pencil touches the screen. Vanishes after Apple Pencil is lifted for the chosen duration.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .scrollContentBackground(.hidden)
         .background(StudioTheme.canvas)
-        .frame(width: 310, height: 390)
+        .frame(width: 320, height: 430)
+    }
+
+    private func formatLaserDuration(_ seconds: Double) -> String {
+        let clamped = AppSettings.clampedLaserVanishDuration(seconds)
+        if abs(clamped.rounded() - clamped) < 0.05 {
+            return "\(Int(clamped.rounded()))s"
+        }
+        return String(format: "%.1fs", clamped)
     }
 
     private var tapePopover: some View {

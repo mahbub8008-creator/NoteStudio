@@ -188,6 +188,16 @@ final class AppSettings {
         didSet { defaults.set(lassoMode.rawValue, forKey: Keys.lassoMode) }
     }
 
+    static let laserVanishDurationRange: ClosedRange<Double> = 0.5...15.0
+    static let defaultLaserVanishDuration: Double = 3.0
+    static let laserSizeRange: ClosedRange<Double> = 1.0...20.0
+    static let defaultLaserSize: Double = 4.0
+
+    static func clampedLaserVanishDuration(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultLaserVanishDuration }
+        return min(max(value, laserVanishDurationRange.lowerBound), laserVanishDurationRange.upperBound)
+    }
+
     var laserStyle: LaserPointerStyle {
         didSet { defaults.set(laserStyle.rawValue, forKey: Keys.laserStyle) }
     }
@@ -197,7 +207,7 @@ final class AppSettings {
     }
 
     var laserTrailDuration: Double {
-        didSet { defaults.set(laserTrailDuration, forKey: Keys.laserTrailDuration) }
+        didSet { defaults.set(AppSettings.clampedLaserVanishDuration(laserTrailDuration), forKey: Keys.laserTrailDuration) }
     }
 
     var customToolColors: [String] {
@@ -329,6 +339,7 @@ final class AppSettings {
         static let notesThumbnailSize = "settings.notesThumbnailSize"
         static let pagesThumbnailSize = "settings.pagesThumbnailSize"
         static let didAlignTopToolbarRowV1 = "settings.didAlignTopToolbarRowV1"
+        static let didMigrateMonolineLaserV1 = "settings.didMigrateMonolineLaserV1"
     }
 
     private static func loadDouble(
@@ -444,17 +455,19 @@ final class AppSettings {
         let laserRaw = defaults.string(forKey: Keys.laserStyle) ?? LaserPointerStyle.trail.rawValue
         self.laserStyle = LaserPointerStyle(rawValue: laserRaw) ?? .trail
 
-        if defaults.object(forKey: Keys.laserSize) == nil {
-            self.laserSize = 14.0
-        } else {
-            self.laserSize = defaults.double(forKey: Keys.laserSize)
-        }
+        self.laserSize = AppSettings.loadDouble(
+            from: defaults,
+            key: Keys.laserSize,
+            default: AppSettings.defaultLaserSize,
+            range: AppSettings.laserSizeRange
+        )
 
-        if defaults.object(forKey: Keys.laserTrailDuration) == nil {
-            self.laserTrailDuration = 0.9
-        } else {
-            self.laserTrailDuration = defaults.double(forKey: Keys.laserTrailDuration)
-        }
+        self.laserTrailDuration = AppSettings.loadDouble(
+            from: defaults,
+            key: Keys.laserTrailDuration,
+            default: AppSettings.defaultLaserVanishDuration,
+            range: AppSettings.laserVanishDurationRange
+        )
 
         self.customToolColors = defaults.stringArray(forKey: Keys.customToolColors) ?? []
 
@@ -519,6 +532,18 @@ final class AppSettings {
             defaults.set(true, forKey: Keys.didAlignTopToolbarRowV1)
             self.toolbarDockPosition = .top
             defaults.set(ToolbarDockPosition.top.rawValue, forKey: Keys.toolbarDockPosition)
+        }
+
+        if !defaults.bool(forKey: Keys.didMigrateMonolineLaserV1) {
+            defaults.set(true, forKey: Keys.didMigrateMonolineLaserV1)
+            if defaults.object(forKey: Keys.laserTrailDuration) != nil {
+                self.laserTrailDuration = AppSettings.defaultLaserVanishDuration
+                defaults.set(self.laserTrailDuration, forKey: Keys.laserTrailDuration)
+            }
+            if defaults.object(forKey: Keys.laserSize) != nil {
+                self.laserSize = AppSettings.defaultLaserSize
+                defaults.set(self.laserSize, forKey: Keys.laserSize)
+            }
         }
     }
 }

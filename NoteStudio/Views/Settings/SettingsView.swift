@@ -107,10 +107,18 @@ struct SettingsView: View {
                             Label(mode.displayName, systemImage: mode.iconName).tag(mode)
                         }
                     }
-                    Picker("Default Laser Style", selection: $bindableSettings.laserStyle) {
-                        ForEach(LaserPointerStyle.allCases) { style in
-                            Label(style.displayName, systemImage: style.iconName).tag(style)
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Laser Vanish Time")
+                            Spacer()
+                            Text(String(format: "%.1f s", settings.laserTrailDuration))
+                                .foregroundStyle(.secondary)
                         }
+                        Slider(
+                            value: $bindableSettings.laserTrailDuration,
+                            in: AppSettings.laserVanishDurationRange,
+                            step: 0.5
+                        )
                     }
                 }
                 .listRowBackground(StudioTheme.surfaceElevated)

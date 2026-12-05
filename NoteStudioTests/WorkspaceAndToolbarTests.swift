@@ -1,3 +1,4 @@
+import PDFKit
 import PencilKit
 import UIKit
 import XCTest
@@ -556,5 +557,180 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertLessThan(ThumbnailSize.medium.pageThumbnailHeight, ThumbnailSize.large.pageThumbnailHeight)
         XCTAssertLessThan(ThumbnailSize.small.pageRenderSize.width, ThumbnailSize.medium.pageRenderSize.width)
         XCTAssertLessThan(ThumbnailSize.medium.pageRenderSize.width, ThumbnailSize.large.pageRenderSize.width)
+    }
+
+    func testFreeformPolygonLassoSelection() {
+        let ink = PKInk(.pen, color: .black)
+        let insideStroke = PKStroke(
+            ink: ink,
+            path: PKStrokePath(controlPoints: [
+                PKStrokePoint(location: CGPoint(x: 50, y: 50), timeOffset: 0, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2),
+                PKStrokePoint(location: CGPoint(x: 60, y: 55), timeOffset: 0.1, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+            ], creationDate: Date())
+        )
+        // Inside the triangle's bounding box (0..100, 0..100) but OUTSIDE the triangle itself
+        let outsideStroke = PKStroke(
+            ink: ink,
+            path: PKStrokePath(controlPoints: [
+                PKStrokePoint(location: CGPoint(x: 90, y: 10), timeOffset: 0, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2),
+                PKStrokePoint(location: CGPoint(x: 95, y: 15), timeOffset: 0.1, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+            ], creationDate: Date())
+        )
+        let drawing = PKDrawing(strokes: [insideStroke, outsideStroke])
+
+        let insideHighlight = HighlightStroke(
+            points: [HighlightPoint(x: 40, y: 70), HighlightPoint(x: 60, y: 70)],
+            colorHex: "#FFE600",
+            width: 16,
+            opacity: 0.42
+        )
+        let outsideHighlight = HighlightStroke(
+            points: [HighlightPoint(x: 85, y: 12), HighlightPoint(x: 95, y: 12)],
+            colorHex: "#FFE600",
+            width: 16,
+            opacity: 0.42
+        )
+
+        // Triangle: bottom-left (0,100), bottom-right (100,100), apex (50,0) -> (90,10) is outside
+        let triangle = [CGPoint(x: 0, y: 100), CGPoint(x: 100, y: 100), CGPoint(x: 50, y: 0)]
+        XCTAssertEqual(BoxLassoSelectionEngine.polygonBounds(triangle), CGRect(x: 0, y: 0, width: 100, height: 100))
+        XCTAssertTrue(BoxLassoSelectionEngine.pointInPolygon(CGPoint(x: 50, y: 50), polygon: triangle))
+        XCTAssertFalse(BoxLassoSelectionEngine.pointInPolygon(CGPoint(x: 90, y: 10), polygon: triangle))
+
+        let selectedInk = BoxLassoSelectionEngine.selectInkStrokeIndices(in: drawing, polygon: triangle)
+        let selectedHL = BoxLassoSelectionEngine.selectHighlightIndices(in: [insideHighlight, outsideHighlight], polygon: triangle)
+        XCTAssertEqual(selectedInk, IndexSet(integer: 0))
+        XCTAssertEqual(selectedHL, IndexSet(integer: 0))
+    }
+
+    @MainActor
+    func testSelectionToolActivatesInBothModesAndCopiesCroppedScreenshot() throws {
+        let suiteName = "NoteStudioTests.LassoSnapshot.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        let session = EditorSessionController(settings: settings)
+        let pageView = SinglePageCanvasUIView(pageID: UUID())
+        pageView.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
+        pageView.layoutIfNeeded()
+
+        session.selectCanvasTool(.lasso)
+        session.lassoMode = .freeform
+        pageView.applySessionConfig(session: session, settings: settings, isDarkPaper: false)
+        XCTAssertFalse(pageView.boxLassoView.isHidden)
+        XCTAssertTrue(pageView.boxLassoView.isUserInteractionEnabled)
+        XCTAssertEqual(pageView.boxLassoView.lassoMode, .freeform)
+        XCTAssertFalse(pageView.canvasView.drawingGestureRecognizer.isEnabled)
+
+        session.lassoMode = .box
+        pageView.applySessionConfig(session: session, settings: settings, isDarkPaper: false)
+        XCTAssertFalse(pageView.boxLassoView.isHidden)
+        XCTAssertTrue(pageView.boxLassoView.isUserInteractionEnabled)
+        XCTAssertEqual(pageView.boxLassoView.lassoMode, .box)
+        XCTAssertFalse(pageView.canvasView.drawingGestureRecognizer.isEnabled)
+
+        // Render a PDF page whose top-left quadrant is red and the rest is white
+        let pdfBounds = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let pdfData = UIGraphicsPDFRenderer(bounds: pdfBounds).pdfData { ctx in
+            ctx.beginPage()
+            ctx.cgContext.setFillColor(UIColor.white.cgColor)
+            ctx.cgContext.fill(pdfBounds)
+            ctx.cgContext.setFillColor(UIColor.red.cgColor)
+            ctx.cgContext.fill(CGRect(x: 0, y: 0, width: 150, height: 200))
+        }
+        let pdfDoc = try XCTUnwrap(PDFDocument(data: pdfData))
+        let pdfPage = try XCTUnwrap(pdfDoc.page(at: 0))
+
+        pageView.showTemplateBackground = false
+        pageView.snapshotPDFPageProvider = { (pdfPage, .cropBox) }
+
+        // Copy top-left red region to pasteboard
+        let copied = pageView.copyScreenshotToPasteboard(in: CGRect(x: 20, y: 20, width: 100, height: 80), scale: 2.0)
+        XCTAssertTrue(copied)
+
+        let pasted = try XCTUnwrap(UIPasteboard.general.image)
+        let cgImage = try XCTUnwrap(pasted.cgImage)
+        XCTAssertEqual(cgImage.width, 200)
+        XCTAssertEqual(cgImage.height, 160)
+
+        let redPixel = sampleRGB(in: cgImage, x: cgImage.width / 2, y: cgImage.height / 2)
+        XCTAssertGreaterThan(redPixel.r, 200)
+        XCTAssertLessThan(redPixel.g, 40)
+        XCTAssertLessThan(redPixel.b, 40)
+
+        // Capture bottom-right white region and verify non-flipped coordinate mapping
+        let whiteShot = try XCTUnwrap(pageView.captureScreenshot(in: CGRect(x: 180, y: 240, width: 80, height: 80), scale: 2.0))
+        let whiteCG = try XCTUnwrap(whiteShot.cgImage)
+        let whitePixel = sampleRGB(in: whiteCG, x: whiteCG.width / 2, y: whiteCG.height / 2)
+        XCTAssertGreaterThan(whitePixel.r, 220)
+        XCTAssertGreaterThan(whitePixel.g, 220)
+        XCTAssertGreaterThan(whitePixel.b, 220)
+
+        // Out-of-bounds crop returns nil
+        XCTAssertNil(pageView.captureScreenshot(in: CGRect(x: 500, y: 500, width: 50, height: 50), scale: 2.0))
+    }
+
+    @MainActor
+    func testLaserMonolineVanishTimingAndCustomDurationPersistence() throws {
+        // Persists at full opacity while Apple Pencil touches/holds the screen
+        XCTAssertEqual(LaserPointerOverlayView.vanishOpacity(isPenDown: true, elapsedSinceLift: 0, vanishDelay: 3.0), 1.0, accuracy: 0.001)
+        XCTAssertEqual(LaserPointerOverlayView.vanishOpacity(isPenDown: true, elapsedSinceLift: 12.0, vanishDelay: 3.0), 1.0, accuracy: 0.001)
+
+        // Default 3s vanish after pen lifts
+        XCTAssertEqual(LaserPointerOverlayView.vanishOpacity(isPenDown: false, elapsedSinceLift: 0.0, vanishDelay: 3.0), 1.0, accuracy: 0.001)
+        XCTAssertEqual(LaserPointerOverlayView.vanishOpacity(isPenDown: false, elapsedSinceLift: 2.0, vanishDelay: 3.0), 1.0, accuracy: 0.001)
+        let fadingOpacity = LaserPointerOverlayView.vanishOpacity(isPenDown: false, elapsedSinceLift: 2.8, vanishDelay: 3.0)
+        XCTAssertGreaterThan(fadingOpacity, 0.0)
+        XCTAssertLessThan(fadingOpacity, 1.0)
+        XCTAssertEqual(LaserPointerOverlayView.vanishOpacity(isPenDown: false, elapsedSinceLift: 3.0, vanishDelay: 3.0), 0.0, accuracy: 0.001)
+        XCTAssertEqual(LaserPointerOverlayView.vanishOpacity(isPenDown: false, elapsedSinceLift: 5.0, vanishDelay: 3.0), 0.0, accuracy: 0.001)
+
+        // Custom vanish duration (e.g. 6.0s)
+        XCTAssertEqual(LaserPointerOverlayView.vanishOpacity(isPenDown: false, elapsedSinceLift: 4.5, vanishDelay: 6.0), 1.0, accuracy: 0.001)
+        XCTAssertEqual(LaserPointerOverlayView.vanishOpacity(isPenDown: false, elapsedSinceLift: 6.0, vanishDelay: 6.0), 0.0, accuracy: 0.001)
+
+        // Single-point tap produces a visible monoline dot path
+        let dotPath = HighlightStrokeProcessor.makeSmoothCGPath(for: [CGPoint(x: 40, y: 40)])
+        XCTAssertFalse(dotPath.isEmpty)
+
+        // Default 3.0s & custom duration persistence + clamping
+        let suiteName = "NoteStudioTests.LaserVanish.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings1 = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings1.laserTrailDuration, 3.0, accuracy: 0.001)
+        XCTAssertEqual(settings1.laserSize, 4.0, accuracy: 0.001)
+        XCTAssertEqual(AppSettings.clampedLaserVanishDuration(0.1), 0.5, accuracy: 0.001)
+        XCTAssertEqual(AppSettings.clampedLaserVanishDuration(30.0), 15.0, accuracy: 0.001)
+        XCTAssertEqual(AppSettings.clampedLaserVanishDuration(.nan), 3.0, accuracy: 0.001)
+
+        let session1 = EditorSessionController(settings: settings1)
+        session1.laserTrailDuration = 6.5
+        session1.laserSize = 5.0
+
+        let settings2 = AppSettings(defaults: defaults)
+        let session2 = EditorSessionController(settings: settings2)
+        XCTAssertEqual(session2.laserTrailDuration, 6.5, accuracy: 0.001)
+        XCTAssertEqual(session2.laserSize, 5.0, accuracy: 0.001)
+    }
+
+    private func sampleRGB(in cgImage: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return (0, 0, 0)
+        }
+        ctx.draw(cgImage, in: CGRect(x: -x, y: -(cgImage.height - 1 - y), width: cgImage.width, height: cgImage.height))
+        return (pixel[0], pixel[1], pixel[2])
     }
 }

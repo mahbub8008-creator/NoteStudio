@@ -1,3 +1,4 @@
+import PDFKit
 import PencilKit
 import SwiftUI
 import UIKit
@@ -57,6 +58,8 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         }
     }
     var onStrokeApproachedEdge: ((CGRect) -> Void)?
+    var snapshotPDFPageProvider: (() -> (page: PDFPage, displayBox: PDFDisplayBox)?)?
+    var snapshotOverlaysProvider: (() -> (noteID: UUID, payload: PageOverlaysPayload)?)?
 
     var highlightStrokes: [HighlightStroke] {
         highlightState.strokes
@@ -318,6 +321,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         eraserTarget = session.eraserTarget
         eraserWidth = session.eraserWidth
 
+        let previousLassoMode = lassoMode
         lassoMode = session.lassoMode
         lassoIncludeInk = session.lassoIncludeInk
         lassoIncludeHighlights = session.lassoIncludeHighlights
@@ -335,23 +339,21 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
         let isHighlighterActive = isDrawMode && session.activeCanvasTool == .highlighter
         let isHighlightEraserActive = isDrawMode && session.activeCanvasTool == .eraser && session.eraserTarget != .inkOnly
-        let isBoxLassoActive = isDrawMode && session.activeCanvasTool == .lasso && session.lassoMode == .box
+        let isLassoActive = isDrawMode && session.activeCanvasTool == .lasso
         let isLaserActive = isDrawMode && session.activeCanvasTool == .laser
 
         highlighterGesture?.isEnabled = isHighlighterActive
         highlightEraserGesture?.isEnabled = isHighlightEraserActive
         highlightEraserGesture?.cancelsTouchesInView = (session.eraserTarget == .highlighterOnly)
 
-        boxLassoView.isHidden = !isBoxLassoActive
-        boxLassoView.isUserInteractionEnabled = isBoxLassoActive
-        if !isBoxLassoActive {
+        boxLassoView.lassoMode = session.lassoMode
+        boxLassoView.isHidden = !isLassoActive
+        boxLassoView.isUserInteractionEnabled = isLassoActive
+        if !isLassoActive || previousLassoMode != session.lassoMode {
             clearBoxSelection()
         }
 
         laserView.isUserInteractionEnabled = isLaserActive
-        if !isLaserActive {
-            laserView.updateHover(at: nil)
-        }
 
         let enablePKCanvasGesture: Bool
         if !isDrawMode {
@@ -365,7 +367,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             case .eraser:
                 enablePKCanvasGesture = (session.eraserTarget != .highlighterOnly)
             case .lasso:
-                enablePKCanvasGesture = (session.lassoMode == .freeform)
+                enablePKCanvasGesture = false
             case .laser:
                 enablePKCanvasGesture = false
             }
@@ -628,14 +630,30 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         }
 
         boxLassoView.onRequestSelection = { [weak self] marquee in
-            guard let self else { return nil }
+            guard let self else { return false }
             self.selectedInkIndices = self.lassoIncludeInk
                 ? BoxLassoSelectionEngine.selectInkStrokeIndices(in: self.canvasView.drawing, marqueeRect: marquee)
                 : IndexSet()
             self.selectedHighlightIndices = self.lassoIncludeHighlights
                 ? BoxLassoSelectionEngine.selectHighlightIndices(in: self.highlightState.strokes, marqueeRect: marquee)
                 : IndexSet()
-            return self.currentSelectionBounds()
+            return !self.selectedInkIndices.isEmpty || !self.selectedHighlightIndices.isEmpty
+        }
+
+        boxLassoView.onRequestFreeformSelection = { [weak self] polygon in
+            guard let self else { return false }
+            self.selectedInkIndices = self.lassoIncludeInk
+                ? BoxLassoSelectionEngine.selectInkStrokeIndices(in: self.canvasView.drawing, polygon: polygon)
+                : IndexSet()
+            self.selectedHighlightIndices = self.lassoIncludeHighlights
+                ? BoxLassoSelectionEngine.selectHighlightIndices(in: self.highlightState.strokes, polygon: polygon)
+                : IndexSet()
+            return !self.selectedInkIndices.isEmpty || !self.selectedHighlightIndices.isEmpty
+        }
+
+        boxLassoView.onCopyScreenshot = { [weak self] rect in
+            guard let self else { return false }
+            return self.copyScreenshotToPasteboard(in: rect)
         }
 
         boxLassoView.onBeginTransformSelection = { [weak self] in
@@ -779,6 +797,38 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         )
     }
 
+    func clearSelection() {
+        clearBoxSelection()
+    }
+
+    func captureScreenshot(in rect: CGRect, scale: CGFloat? = nil) -> UIImage? {
+        let pdfSource = snapshotPDFPageProvider?()
+        let overlaySource = snapshotOverlaysProvider?()
+        let screenScale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2.0
+        let targetScale = scale ?? max(2.0, screenScale)
+        return PDFService.renderPageRegionSnapshot(
+            cropRect: rect,
+            pageBounds: bounds,
+            pdfPage: pdfSource?.page,
+            pdfDisplayBox: pdfSource?.displayBox ?? .cropBox,
+            template: showTemplateBackground ? templateView.template : nil,
+            theme: templateView.theme,
+            highlights: highlightState.strokes,
+            drawing: canvasView.drawing,
+            overlays: overlaySource?.payload,
+            noteID: overlaySource?.noteID,
+            isDarkPaper: highlightState.isDarkPaper,
+            scale: targetScale
+        )
+    }
+
+    @discardableResult
+    func copyScreenshotToPasteboard(in rect: CGRect, scale: CGFloat? = nil) -> Bool {
+        guard let image = captureScreenshot(in: rect, scale: scale) else { return false }
+        UIPasteboard.general.image = image
+        return true
+    }
+
     private func clearBoxSelection() {
         selectedInkIndices.removeAll()
         selectedHighlightIndices.removeAll()
@@ -864,17 +914,6 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     // MARK: - Hover Ring & Laser Hover
 
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
-        if activeTool == .laser {
-            hoverRingLayer.isHidden = true
-            switch recognizer.state {
-            case .began, .changed:
-                laserView.updateHover(at: recognizer.location(in: laserView))
-            default:
-                laserView.updateHover(at: nil)
-            }
-            return
-        }
-
         guard showHoverPreview else {
             hoverRingLayer.isHidden = true
             return
@@ -903,7 +942,8 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
                     hoverRingLayer.strokeColor = UIColor.systemBlue.withAlphaComponent(0.55).cgColor
                 }
             case .laser:
-                width = 10
+                width = max(6, laserView.laserSize)
+                hoverRingLayer.strokeColor = laserView.laserColor.withAlphaComponent(0.65).cgColor
             }
             let rect = CGRect(x: pt.x - width / 2, y: pt.y - width / 2, width: width, height: width)
             hoverRingLayer.path = UIBezierPath(ovalIn: rect).cgPath

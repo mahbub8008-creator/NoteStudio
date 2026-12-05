@@ -72,17 +72,20 @@ enum HighlightStrokeProcessor {
     }
 
     static func makeSmoothCGPath(for stroke: HighlightStroke) -> CGPath {
+        makeSmoothCGPath(for: stroke.points.map(\.cgPoint), isStraightLine: stroke.isStraightLine)
+    }
+
+    static func makeSmoothCGPath(for pts: [CGPoint], isStraightLine: Bool = false) -> CGPath {
         let path = CGMutablePath()
-        let pts = stroke.points.map(\.cgPoint)
         guard let first = pts.first else { return path }
 
         if pts.count == 1 {
             path.move(to: first)
-            path.addLine(to: CGPoint(x: first.x + 0.5, y: first.y + 0.5))
+            path.addLine(to: CGPoint(x: first.x + 0.25, y: first.y + 0.25))
             return path
         }
 
-        if pts.count == 2 || stroke.isStraightLine {
+        if pts.count == 2 || isStraightLine {
             path.move(to: first)
             path.addLine(to: pts.last ?? first)
             return path

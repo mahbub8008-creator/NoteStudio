@@ -65,6 +65,95 @@ enum BoxLassoSelectionEngine {
         return result
     }
 
+    static func polygonBounds(_ polygon: [CGPoint]) -> CGRect {
+        guard let first = polygon.first else { return .zero }
+        var minX = first.x
+        var maxX = first.x
+        var minY = first.y
+        var maxY = first.y
+        for pt in polygon.dropFirst() {
+            minX = min(minX, pt.x)
+            maxX = max(maxX, pt.x)
+            minY = min(minY, pt.y)
+            maxY = max(maxY, pt.y)
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    static func pointInPolygon(_ point: CGPoint, polygon: [CGPoint]) -> Bool {
+        guard polygon.count >= 3 else { return false }
+        var inside = false
+        var j = polygon.count - 1
+        for i in 0..<polygon.count {
+            let pi = polygon[i]
+            let pj = polygon[j]
+            let intersects = ((pi.y > point.y) != (pj.y > point.y)) &&
+                (point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x)
+            if intersects {
+                inside.toggle()
+            }
+            j = i
+        }
+        return inside
+    }
+
+    static func selectInkStrokeIndices(in drawing: PKDrawing, polygon: [CGPoint]) -> IndexSet {
+        var result = IndexSet()
+        let polyBounds = polygonBounds(polygon)
+        guard polygon.count >= 3, !polyBounds.isEmpty else { return result }
+
+        for (index, stroke) in drawing.strokes.enumerated() {
+            guard stroke.renderBounds.intersects(polyBounds) else { continue }
+
+            let sampled = stroke.path.interpolatedPoints(by: .distance(6.0))
+            var matched = false
+            for pt in sampled {
+                if pointInPolygon(pt.location.applying(stroke.transform), polygon: polygon) {
+                    matched = true
+                    break
+                }
+            }
+            if !matched {
+                for pt in stroke.path {
+                    if pointInPolygon(pt.location.applying(stroke.transform), polygon: polygon) {
+                        matched = true
+                        break
+                    }
+                }
+            }
+            if matched {
+                result.insert(index)
+            }
+        }
+        return result
+    }
+
+    static func selectHighlightIndices(in highlights: [HighlightStroke], polygon: [CGPoint]) -> IndexSet {
+        var result = IndexSet()
+        let polyBounds = polygonBounds(polygon)
+        guard polygon.count >= 3, !polyBounds.isEmpty else { return result }
+
+        for (index, stroke) in highlights.enumerated() {
+            guard stroke.boundingBox.intersects(polyBounds) else { continue }
+            let sampled = HighlightStrokeProcessor.resampledPoints(for: stroke, step: 6.0)
+            if sampled.contains(where: { pointInPolygon($0, polygon: polygon) }) {
+                result.insert(index)
+            } else if sampled.count >= 2 {
+                for i in 1..<sampled.count {
+                    let mid = CGPoint(
+                        x: (sampled[i - 1].x + sampled[i].x) * 0.5,
+                        y: (sampled[i - 1].y + sampled[i].y) * 0.5
+                    )
+                    if pointInPolygon(mid, polygon: polygon) {
+                        result.insert(index)
+                        break
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     static func selectionBounds(
         drawing: PKDrawing,
         inkIndices: IndexSet,

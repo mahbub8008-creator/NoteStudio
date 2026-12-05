@@ -383,12 +383,12 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 let pageID = pages[pageIndex].id
 
                 if let existing = overlayContainers[pageID] {
-                    configureContainer(existing, pageID: pageID)
+                    configureContainer(existing, pageID: pageID, pdfPage: page)
                     return existing
                 }
 
                 let container = PDFPageOverlayContainer(pageID: pageID, pageSize: page.bounds(for: .mediaBox).size)
-                configureContainer(container, pageID: pageID)
+                configureContainer(container, pageID: pageID, pdfPage: page)
                 overlayContainers[pageID] = container
                 return container
             }
@@ -422,13 +422,25 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         }
 
         @MainActor
-        private func configureContainer(_ container: PDFPageOverlayContainer, pageID: UUID) {
+        private func configureContainer(_ container: PDFPageOverlayContainer, pageID: UUID, pdfPage: PDFPage? = nil) {
             let noteID = parent.note.id
             let settings = parent.settings
             let session = parent.session
 
+            if let pdfPage {
+                container.pdfPage = pdfPage
+            }
             container.toolMode = parent.toolMode
             container.canvasContainer.showTemplateBackground = false
+            container.canvasContainer.snapshotPDFPageProvider = { [weak container, weak pdfView = self.pdfView] in
+                guard let page = container?.pdfPage else { return nil }
+                return (page, pdfView?.displayBox ?? .cropBox)
+            }
+            container.canvasContainer.snapshotOverlaysProvider = { [weak self] in
+                guard let self else { return nil }
+                let payload = self.parent.overlaysByPage[pageID] ?? NoteFileStore.shared.loadOverlays(noteID: noteID, pageID: pageID)
+                return (noteID, payload)
+            }
             container.canvasContainer.applySessionConfig(session: session, settings: settings, isDarkPaper: false)
 
             if container.needsInitialLoad {
@@ -1106,6 +1118,7 @@ private final class PDFDocTransferBox: @unchecked Sendable {
 final class PDFPageOverlayContainer: UIView {
     let pageID: UUID
     let pageSize: CGSize
+    weak var pdfPage: PDFPage?
     let canvasContainer: SinglePageCanvasUIView
     var needsInitialLoad = true
     var toolMode: EditorToolMode = .draw {

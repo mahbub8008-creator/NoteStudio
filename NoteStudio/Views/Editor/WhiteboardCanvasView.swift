@@ -147,6 +147,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         overlayHost.view.backgroundColor = .clear
         overlayHost.view.frame = container.bounds
         overlayHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlayHost.view.isUserInteractionEnabled = (toolMode != .draw)
 
         container.addSubview(pageView)
         container.addSubview(overlayHost.view)
@@ -189,6 +190,10 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         }
         pageView.onPencilDoubleTap = {
             session.toggleEraserFromPencilDoubleTap()
+        }
+        pageView.snapshotOverlaysProvider = { [weak coordinator = context.coordinator] in
+            guard let parent = coordinator?.parent else { return nil }
+            return (parent.noteID, parent.payload)
         }
 
         updatePageViewConfig(pageView)

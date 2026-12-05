@@ -339,6 +339,9 @@ final class EditorSessionController {
         canvasView.isRulerActive = isRulerActive
         singlePageView?.applySessionConfig(session: self, settings: settings)
         if makeActive || activeCanvasView == nil {
+            if let singlePageView, let previous = activeSinglePageView, previous !== singlePageView {
+                previous.clearSelection()
+            }
             activeCanvasView = canvasView
             if let singlePageView {
                 activeSinglePageView = singlePageView

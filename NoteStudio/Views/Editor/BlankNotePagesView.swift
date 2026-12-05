@@ -48,6 +48,7 @@ struct BlankNotePagesView: View {
                                     template: pageMeta.templateOverride ?? note.template,
                                     theme: note.theme,
                                     toolMode: toolMode,
+                                    cachedOverlays: overlaysByPage[pageMeta.id],
                                     settings: settings,
                                     session: session,
                                     onPaneFocused: onPaneFocused,
@@ -192,6 +193,7 @@ private struct BlankPageRepresentable: UIViewRepresentable {
     let template: PaperTemplate
     let theme: PaperTheme
     let toolMode: EditorToolMode
+    let cachedOverlays: PageOverlaysPayload?
     let settings: AppSettings
     let session: EditorSessionController
     let onPaneFocused: (() -> Void)?
@@ -204,6 +206,9 @@ private struct BlankPageRepresentable: UIViewRepresentable {
         view.applyTemplate(template, theme: theme)
         view.applyDrawing(NoteFileStore.shared.loadDrawing(noteID: noteID, pageID: pageID))
         view.applyHighlights(NoteFileStore.shared.loadHighlights(noteID: noteID, pageID: pageID))
+        view.snapshotOverlaysProvider = { [noteID, pageID, cachedOverlays] in
+            (noteID, cachedOverlays ?? NoteFileStore.shared.loadOverlays(noteID: noteID, pageID: pageID))
+        }
         view.onDrawingChanged = { drawing in
             try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
         }
@@ -231,6 +236,9 @@ private struct BlankPageRepresentable: UIViewRepresentable {
 
     func updateUIView(_ uiView: SinglePageCanvasUIView, context: Context) {
         uiView.applyTemplate(template, theme: theme)
+        uiView.snapshotOverlaysProvider = { [noteID, pageID, cachedOverlays] in
+            (noteID, cachedOverlays ?? NoteFileStore.shared.loadOverlays(noteID: noteID, pageID: pageID))
+        }
         uiView.onDoubleTapFitToWindow = onDoubleTapFit
         uiView.onCanvasBecameActive = { canvas in
             session.registerCanvas(canvas, singlePageView: uiView, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)

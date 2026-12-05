@@ -396,31 +396,98 @@ enum PDFService {
                     }
 
                     // Draw overlays in order: Images -> Stickers -> StickyNotes -> TextBoxes -> Tape
-                    for imgOverlay in overlays.images {
-                        if let uiImage = store.loadImage(noteID: note.id, fileName: imgOverlay.mediaFileName) {
-                            drawRotatedImage(uiImage, in: imgOverlay.frame.cgRect, degrees: imgOverlay.rotationDegrees, context: cg)
-                        }
-                    }
-
-                    for sticker in overlays.stickers {
-                        drawSticker(sticker, noteID: note.id, store: store, context: cg)
-                    }
-
-                    for sticky in overlays.stickyNotes {
-                        drawStickyNote(sticky, context: cg)
-                    }
-
-                    for box in overlays.textBoxes {
-                        drawTextBox(box)
-                    }
-
-                    for tape in overlays.tapeStrips where !(revealAllTape || tape.isRevealed) {
-                        drawTapeStrip(tape, context: cg)
-                    }
+                    drawPageOverlays(overlays, noteID: note.id, store: store, revealAllTape: revealAllTape, context: cg)
                 }
             }
         }
         return data
+    }
+
+    // MARK: - Selection Region Screenshot
+
+    @MainActor
+    static func renderPageRegionSnapshot(
+        cropRect: CGRect,
+        pageBounds: CGRect,
+        pdfPage: PDFPage? = nil,
+        pdfDisplayBox: PDFDisplayBox = .cropBox,
+        template: PaperTemplate? = nil,
+        theme: PaperTheme = .white,
+        highlights: [HighlightStroke] = [],
+        drawing: PKDrawing = PKDrawing(),
+        overlays: PageOverlaysPayload? = nil,
+        noteID: UUID? = nil,
+        store: NoteFileStore = .shared,
+        isDarkPaper: Bool = false,
+        scale: CGFloat = 2.0
+    ) -> UIImage? {
+        let clamped = cropRect.integral.intersection(pageBounds)
+        guard !clamped.isNull, !clamped.isEmpty, clamped.width >= 2, clamped.height >= 2 else {
+            return nil
+        }
+
+        // Cap bitmap dimensions so large whiteboard crops stay memory-safe
+        let maxPixelDimension: CGFloat = 4096
+        let maxSide = max(clamped.width, clamped.height)
+        let effectiveScale = min(max(1.0, scale), maxPixelDimension / max(1, maxSide))
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = effectiveScale
+        format.opaque = true
+
+        let renderer = UIGraphicsImageRenderer(size: clamped.size, format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let outputRect = CGRect(origin: .zero, size: clamped.size)
+
+            if pdfPage != nil {
+                UIColor.white.setFill()
+            } else {
+                theme.backgroundColor.setFill()
+            }
+            cg.fill(outputRect)
+
+            cg.saveGState()
+            cg.translateBy(x: -clamped.minX, y: -clamped.minY)
+
+            if let pdfPage {
+                let resolvedBox: PDFDisplayBox = {
+                    let b = pdfPage.bounds(for: pdfDisplayBox)
+                    return (b.width > 0 && b.height > 0) ? pdfDisplayBox : .mediaBox
+                }()
+                let visualSize = PDFAnnotatedCanvasView.visualPageSize(for: pdfPage, displayBox: resolvedBox)
+                cg.saveGState()
+                cg.scaleBy(
+                    x: pageBounds.width / max(1, visualSize.width),
+                    y: pageBounds.height / max(1, visualSize.height)
+                )
+                cg.translateBy(x: 0, y: visualSize.height)
+                cg.scaleBy(x: 1, y: -1)
+                pdfPage.draw(with: resolvedBox, to: cg)
+                cg.restoreGState()
+            } else if let template {
+                PaperTemplateRenderer.draw(template: template, theme: theme, in: pageBounds, context: cg)
+            }
+
+            if !highlights.isEmpty {
+                drawHighlights(highlights, in: cg, isDarkPaper: isDarkPaper)
+            }
+
+            if !drawing.strokes.isEmpty {
+                let traits = UITraitCollection(userInterfaceStyle: isDarkPaper ? .dark : .light)
+                var inkImage: UIImage?
+                traits.performAsCurrent {
+                    inkImage = drawing.image(from: clamped, scale: effectiveScale)
+                }
+                inkImage?.draw(in: clamped)
+            }
+
+            if let overlays, let noteID {
+                drawPageOverlays(overlays, noteID: noteID, store: store, revealAllTape: false, context: cg)
+            }
+
+            cg.restoreGState()
+        }
     }
 
     // MARK: - Thumbnails & Indexing
@@ -617,6 +684,36 @@ enum PDFService {
     }
 
     // MARK: - Private Drawing Helpers
+
+    private static func drawPageOverlays(
+        _ overlays: PageOverlaysPayload,
+        noteID: UUID,
+        store: NoteFileStore,
+        revealAllTape: Bool,
+        context cg: CGContext
+    ) {
+        for imgOverlay in overlays.images {
+            if let uiImage = store.loadImage(noteID: noteID, fileName: imgOverlay.mediaFileName) {
+                drawRotatedImage(uiImage, in: imgOverlay.frame.cgRect, degrees: imgOverlay.rotationDegrees, context: cg)
+            }
+        }
+
+        for sticker in overlays.stickers {
+            drawSticker(sticker, noteID: noteID, store: store, context: cg)
+        }
+
+        for sticky in overlays.stickyNotes {
+            drawStickyNote(sticky, context: cg)
+        }
+
+        for box in overlays.textBoxes {
+            drawTextBox(box)
+        }
+
+        for tape in overlays.tapeStrips where !(revealAllTape || tape.isRevealed) {
+            drawTapeStrip(tape, context: cg)
+        }
+    }
 
     private static func drawHighlights(_ highlights: [HighlightStroke], in context: CGContext, isDarkPaper: Bool) {
         guard !highlights.isEmpty else { return }

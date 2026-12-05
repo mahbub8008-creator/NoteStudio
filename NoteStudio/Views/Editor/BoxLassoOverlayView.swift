@@ -3,8 +3,11 @@ import UIKit
 
 final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPickerViewControllerDelegate {
     var pencilOnly: Bool = true
+    var lassoMode: LassoMode = .box
     var onBecameActive: (() -> Void)?
-    var onRequestSelection: ((CGRect) -> CGRect?)?
+    var onRequestSelection: ((CGRect) -> Bool)?
+    var onRequestFreeformSelection: (([CGPoint]) -> Bool)?
+    var onCopyScreenshot: ((CGRect) -> Bool)?
     var onBeginTransformSelection: (() -> Void)?
     var onTranslateSelection: ((CGSize) -> CGRect?)?
     var onScaleSelection: ((CGPoint, CGFloat, CGFloat) -> CGRect?)?
@@ -14,22 +17,31 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     var onDeleteSelection: (() -> Void)?
     var onClearSelection: (() -> Void)?
 
-    private var selectionBounds: CGRect?
+    private(set) var selectionBounds: CGRect?
+    private var hasSelectedStrokes: Bool = false
     private let marqueeLayer = CAShapeLayer()
     private let selectionLayer = CAShapeLayer()
     private let resizeHandleView = UIView()
     private let actionBar = UIView()
     private let colorRow = UIStackView()
+    private let copyBtn = UIButton(type: .system)
+    private var colorBtn: UIButton!
+    private var dupBtn: UIButton!
+    private var delBtn: UIButton!
     private var isColorPickerExpanded = false
+    private var showingCopiedFeedback = false
+    private var copiedFeedbackWorkItem: DispatchWorkItem?
 
     private enum DragMode {
         case none
         case marquee(start: CGPoint)
+        case freeform
         case move(lastPoint: CGPoint)
         case resize(anchor: CGPoint, startSize: CGSize)
     }
 
     private var dragMode: DragMode = .none
+    private var freeformPoints: [CGPoint] = []
     private var liveTransformScaleX: CGFloat = 1.0
     private var liveTransformScaleY: CGFloat = 1.0
 
@@ -50,6 +62,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     private func setupVisuals() {
         marqueeLayer.lineWidth = 1.6
         marqueeLayer.lineDashPattern = [5, 4]
+        marqueeLayer.lineJoin = .round
         marqueeLayer.isHidden = true
         layer.addSublayer(marqueeLayer)
 
@@ -89,11 +102,18 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         buttonsRow.spacing = 6
         buttonsRow.alignment = .center
 
-        let colorBtn = makeBarButton(systemName: "paintpalette", tint: StudioTheme.uiTextPrimary, action: #selector(handleToggleColors))
-        let dupBtn = makeBarButton(systemName: "plus.square.on.square", tint: StudioTheme.uiTextPrimary, action: #selector(handleDuplicate))
-        let delBtn = makeBarButton(systemName: "trash", tint: .systemRed, action: #selector(handleDelete))
+        copyBtn.translatesAutoresizingMaskIntoConstraints = false
+        copyBtn.setContentHuggingPriority(.required, for: .horizontal)
+        copyBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        copyBtn.addTarget(self, action: #selector(handleCopyScreenshot), for: .touchUpInside)
+        applyCopyButtonStyle(copied: false)
+
+        colorBtn = makeBarButton(systemName: "paintpalette", tint: StudioTheme.uiTextPrimary, action: #selector(handleToggleColors))
+        dupBtn = makeBarButton(systemName: "plus.square.on.square", tint: StudioTheme.uiTextPrimary, action: #selector(handleDuplicate))
+        delBtn = makeBarButton(systemName: "trash", tint: .systemRed, action: #selector(handleDelete))
         let doneBtn = makeBarButton(systemName: "xmark.circle.fill", tint: StudioTheme.uiTextSecondary, action: #selector(handleDone))
 
+        buttonsRow.addArrangedSubview(copyBtn)
         buttonsRow.addArrangedSubview(colorBtn)
         buttonsRow.addArrangedSubview(dupBtn)
         buttonsRow.addArrangedSubview(delBtn)
@@ -147,6 +167,23 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         updateThemeColors()
     }
 
+    private func applyCopyButtonStyle(copied: Bool) {
+        var config = UIButton.Configuration.tinted()
+        config.cornerStyle = .capsule
+        config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
+        config.imagePadding = 5
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+        config.image = UIImage(systemName: copied ? "checkmark" : "camera.viewfinder", withConfiguration: symbolConfig)
+        var titleAttr = AttributedString(copied ? "Copied" : "Copy")
+        titleAttr.uiKit.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
+        config.attributedTitle = titleAttr
+        let tint = copied ? UIColor.systemGreen : StudioTheme.uiAccent
+        config.baseForegroundColor = tint
+        config.baseBackgroundColor = tint
+        copyBtn.configuration = config
+        copyBtn.accessibilityLabel = copied ? "Copied Screenshot" : "Copy Screenshot"
+    }
+
     private func updateThemeColors() {
         let resolvedAccent = StudioTheme.uiAccent.resolvedColor(with: traitCollection)
         let resolvedBorder = StudioTheme.uiBorder.resolvedColor(with: traitCollection)
@@ -177,29 +214,38 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         return btn
     }
 
+    private func shouldAllowTouch(_ touch: UITouch) -> Bool {
+        let pt = touch.location(in: self)
+        if !actionBar.isHidden && actionBar.frame.insetBy(dx: -6, dy: -6).contains(pt) {
+            return false
+        }
+        if touch.view is UIControl {
+            return false
+        }
+        if touch.type == .pencil {
+            return true
+        }
+        if pencilOnly {
+            return false
+        }
+        guard touch.type == .direct else { return true }
+        return PalmTouchClassifier.evaluateDirectTouch(
+            sensitivity: AppSettings.shared.palmRejectionSensitivity,
+            location: pt,
+            startLocation: pt,
+            majorRadius: touch.majorRadius,
+            isStylusWriting: StylusActivityTracker.shared.isStylusWriting()
+        ) != .reject
+    }
+
     private func setupGesture() {
         let gesture = BoxLassoTouchGesture(target: self, action: #selector(handleLassoDrag(_:)))
         gesture.delegate = self
-        gesture.cancelsTouchesInView = false
+        gesture.cancelsTouchesInView = true
         gesture.delaysTouchesBegan = false
         gesture.delaysTouchesEnded = false
         gesture.shouldAcceptTouch = { [weak self] touch in
-            guard let self else { return false }
-            // Never swallow taps on the floating action bar
-            let pt = touch.location(in: self)
-            if !self.actionBar.isHidden && self.actionBar.frame.insetBy(dx: -4, dy: -4).contains(pt) {
-                return false
-            }
-            if touch.type == .pencil { return true }
-            if self.pencilOnly { return false }
-            guard touch.type == .direct else { return true }
-            return PalmTouchClassifier.evaluateDirectTouch(
-                sensitivity: AppSettings.shared.palmRejectionSensitivity,
-                location: pt,
-                startLocation: pt,
-                majorRadius: touch.majorRadius,
-                isStylusWriting: StylusActivityTracker.shared.isStylusWriting()
-            ) != .reject
+            self?.shouldAllowTouch(touch) ?? false
         }
         addGestureRecognizer(gesture)
     }
@@ -211,10 +257,22 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
 
     func clearSelectionUI() {
         selectionBounds = nil
+        hasSelectedStrokes = false
         isColorPickerExpanded = false
+        resetCopiedFeedback()
         colorRow.isHidden = true
         marqueeLayer.isHidden = true
+        freeformPoints.removeAll(keepingCapacity: true)
         layoutSelectionChrome()
+    }
+
+    private func resetCopiedFeedback() {
+        copiedFeedbackWorkItem?.cancel()
+        copiedFeedbackWorkItem = nil
+        if showingCopiedFeedback {
+            showingCopiedFeedback = false
+            applyCopyButtonStyle(copied: false)
+        }
     }
 
     override func layoutSubviews() {
@@ -238,9 +296,18 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         resizeHandleView.center = CGPoint(x: padded.maxX, y: padded.maxY)
         resizeHandleView.isHidden = false
 
+        colorBtn.isHidden = !hasSelectedStrokes
+        dupBtn.isHidden = !hasSelectedStrokes
+        delBtn.isHidden = !hasSelectedStrokes
+        if !hasSelectedStrokes {
+            isColorPickerExpanded = false
+        }
         colorRow.isHidden = !isColorPickerExpanded
+
+        actionBar.setNeedsLayout()
+        actionBar.layoutIfNeeded()
         let barSize = actionBar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        let barW = max(144, barSize.width)
+        let barW = max(112, barSize.width)
         let barH = max(40, barSize.height)
 
         let preferredY = padded.minY - barH - 10
@@ -257,55 +324,99 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     }
 
     @objc private func handleLassoDrag(_ recognizer: BoxLassoTouchGesture) {
-        let pt = recognizer.location(in: self)
+        let pt = recognizer.trackedLocation(in: self)
 
         switch recognizer.state {
         case .began:
             onBecameActive?()
             if let sel = selectionBounds {
                 let handleCenter = CGPoint(x: sel.maxX + 4, y: sel.maxY + 4)
-                if hypot(pt.x - handleCenter.x, pt.y - handleCenter.y) <= 24 {
+                if hypot(pt.x - handleCenter.x, pt.y - handleCenter.y) <= 28 {
                     let anchor = CGPoint(x: sel.minX, y: sel.minY)
                     dragMode = .resize(anchor: anchor, startSize: CGSize(width: max(20, sel.width), height: max(20, sel.height)))
                     liveTransformScaleX = 1.0
                     liveTransformScaleY = 1.0
-                    onBeginTransformSelection?()
+                    if hasSelectedStrokes {
+                        onBeginTransformSelection?()
+                    }
                     return
                 }
                 if sel.insetBy(dx: -8, dy: -8).contains(pt) {
                     dragMode = .move(lastPoint: pt)
-                    onBeginTransformSelection?()
+                    if hasSelectedStrokes {
+                        onBeginTransformSelection?()
+                    }
                     return
                 }
             }
+            if selectionBounds != nil {
+                selectionBounds = nil
+                hasSelectedStrokes = false
+                onClearSelection?()
+            }
             isColorPickerExpanded = false
-            dragMode = .marquee(start: pt)
-            updateMarquee(from: pt, to: pt)
+            resetCopiedFeedback()
+            layoutSelectionChrome()
+
+            if lassoMode == .freeform {
+                dragMode = .freeform
+                freeformPoints = [pt]
+                updateFreeformMarquee()
+            } else {
+                dragMode = .marquee(start: pt)
+                updateMarquee(from: pt, to: pt)
+            }
 
         case .changed:
             switch dragMode {
             case .marquee(let start):
                 updateMarquee(from: start, to: pt)
 
+            case .freeform:
+                if let last = freeformPoints.last {
+                    if hypot(pt.x - last.x, pt.y - last.y) >= 2.5 {
+                        freeformPoints.append(pt)
+                        updateFreeformMarquee()
+                    }
+                } else {
+                    freeformPoints = [pt]
+                }
+
             case .move(let lastPoint):
                 let delta = CGSize(width: pt.x - lastPoint.x, height: pt.y - lastPoint.y)
                 dragMode = .move(lastPoint: pt)
-                if let updated = onTranslateSelection?(delta) {
-                    selectionBounds = updated
+                if hasSelectedStrokes {
+                    _ = onTranslateSelection?(delta)
+                    if let sel = selectionBounds {
+                        selectionBounds = sel.offsetBy(dx: delta.width, dy: delta.height)
+                    }
+                    layoutSelectionChrome()
+                } else if let sel = selectionBounds {
+                    let newX = min(max(0, sel.minX + delta.width), max(0, bounds.width - sel.width))
+                    let newY = min(max(0, sel.minY + delta.height), max(0, bounds.height - sel.height))
+                    selectionBounds = CGRect(x: newX, y: newY, width: sel.width, height: sel.height)
                     layoutSelectionChrome()
                 }
 
             case .resize(let anchor, let startSize):
-                let desiredW = max(24, pt.x - anchor.x)
-                let desiredH = max(24, pt.y - anchor.y)
-                let targetScaleX = desiredW / startSize.width
-                let targetScaleY = desiredH / startSize.height
-                let stepScaleX = targetScaleX / max(0.05, liveTransformScaleX)
-                let stepScaleY = targetScaleY / max(0.05, liveTransformScaleY)
-                liveTransformScaleX = targetScaleX
-                liveTransformScaleY = targetScaleY
-                if let updated = onScaleSelection?(anchor, stepScaleX, stepScaleY) {
-                    selectionBounds = updated
+                if hasSelectedStrokes {
+                    let desiredW = max(24, pt.x - anchor.x)
+                    let desiredH = max(24, pt.y - anchor.y)
+                    let targetScaleX = desiredW / startSize.width
+                    let targetScaleY = desiredH / startSize.height
+                    let stepScaleX = targetScaleX / max(0.05, liveTransformScaleX)
+                    let stepScaleY = targetScaleY / max(0.05, liveTransformScaleY)
+                    liveTransformScaleX = targetScaleX
+                    liveTransformScaleY = targetScaleY
+                    _ = onScaleSelection?(anchor, stepScaleX, stepScaleY)
+                    selectionBounds = CGRect(x: anchor.x, y: anchor.y, width: desiredW, height: desiredH)
+                    layoutSelectionChrome()
+                } else {
+                    let maxW = max(24, bounds.width - anchor.x)
+                    let maxH = max(24, bounds.height - anchor.y)
+                    let desiredW = min(maxW, max(24, pt.x - anchor.x))
+                    let desiredH = min(maxH, max(24, pt.y - anchor.y))
+                    selectionBounds = CGRect(x: anchor.x, y: anchor.y, width: desiredW, height: desiredH)
                     layoutSelectionChrome()
                 }
 
@@ -314,20 +425,52 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
             }
 
         case .ended, .cancelled, .failed:
+            let finishedNormally = (recognizer.state == .ended)
             switch dragMode {
             case .marquee(let start):
                 marqueeLayer.isHidden = true
-                let rect = normalizedRect(from: start, to: pt)
-                if rect.width >= 10 || rect.height >= 10 {
-                    selectionBounds = onRequestSelection?(rect)
+                if finishedNormally {
+                    let rect = normalizedRect(from: start, to: pt).intersection(bounds)
+                    if !rect.isNull && rect.width >= 8 && rect.height >= 8 {
+                        hasSelectedStrokes = onRequestSelection?(rect) ?? false
+                        selectionBounds = rect
+                    } else {
+                        selectionBounds = nil
+                        hasSelectedStrokes = false
+                        onClearSelection?()
+                    }
                 } else {
                     selectionBounds = nil
+                    hasSelectedStrokes = false
+                    onClearSelection?()
+                }
+                layoutSelectionChrome()
+
+            case .freeform:
+                marqueeLayer.isHidden = true
+                let pts = freeformPoints
+                freeformPoints.removeAll(keepingCapacity: true)
+                if finishedNormally {
+                    let polyBounds = BoxLassoSelectionEngine.polygonBounds(pts).intersection(bounds)
+                    if pts.count >= 3 && !polyBounds.isNull && polyBounds.width >= 8 && polyBounds.height >= 8 {
+                        hasSelectedStrokes = onRequestFreeformSelection?(pts) ?? false
+                        selectionBounds = polyBounds
+                    } else {
+                        selectionBounds = nil
+                        hasSelectedStrokes = false
+                        onClearSelection?()
+                    }
+                } else {
+                    selectionBounds = nil
+                    hasSelectedStrokes = false
                     onClearSelection?()
                 }
                 layoutSelectionChrome()
 
             case .move, .resize:
-                onEndTransformSelection?()
+                if hasSelectedStrokes {
+                    onEndTransformSelection?()
+                }
                 layoutSelectionChrome()
 
             case .none:
@@ -346,6 +489,23 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         marqueeLayer.isHidden = false
     }
 
+    private func updateFreeformMarquee() {
+        guard freeformPoints.count >= 2 else {
+            marqueeLayer.isHidden = true
+            return
+        }
+        let path = UIBezierPath()
+        path.move(to: freeformPoints[0])
+        for pt in freeformPoints.dropFirst() {
+            path.addLine(to: pt)
+        }
+        if freeformPoints.count >= 3 {
+            path.close()
+        }
+        marqueeLayer.path = path.cgPath
+        marqueeLayer.isHidden = false
+    }
+
     private func normalizedRect(from a: CGPoint, to b: CGPoint) -> CGRect {
         CGRect(
             x: min(a.x, b.x),
@@ -353,6 +513,28 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
             width: abs(b.x - a.x),
             height: abs(b.y - a.y)
         )
+    }
+
+    @objc private func handleCopyScreenshot() {
+        guard let sel = selectionBounds, !sel.isEmpty else { return }
+        guard onCopyScreenshot?(sel) == true else { return }
+
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        showingCopiedFeedback = true
+        applyCopyButtonStyle(copied: true)
+        layoutSelectionChrome()
+
+        copiedFeedbackWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.showingCopiedFeedback = false
+                self.applyCopyButtonStyle(copied: false)
+                self.layoutSelectionChrome()
+            }
+        }
+        copiedFeedbackWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
     }
 
     @objc private func handleToggleColors() {
@@ -397,10 +579,16 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     }
 
     @objc private func handleDuplicate() {
-        if let updated = onDuplicateSelection?() {
+        let updated = onDuplicateSelection?()
+        if let sel = selectionBounds {
+            let shifted = sel.offsetBy(dx: 24, dy: 24)
+            let clampedX = min(max(0, shifted.minX), max(0, bounds.width - shifted.width))
+            let clampedY = min(max(0, shifted.minY), max(0, bounds.height - shifted.height))
+            selectionBounds = CGRect(x: clampedX, y: clampedY, width: shifted.width, height: shifted.height)
+        } else if let updated {
             selectionBounds = updated
-            layoutSelectionChrome()
         }
+        layoutSelectionChrome()
     }
 
     @objc private func handleDelete() {
@@ -415,6 +603,10 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
 
     // MARK: - UIGestureRecognizerDelegate
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        shouldAllowTouch(touch)
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         false
     }
@@ -423,6 +615,14 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
 private final class BoxLassoTouchGesture: UIGestureRecognizer {
     var shouldAcceptTouch: ((UITouch) -> Bool)?
     private var trackedTouch: UITouch?
+    private var lastLocation: CGPoint = .zero
+
+    func trackedLocation(in targetView: UIView?) -> CGPoint {
+        if let tracked = trackedTouch {
+            return tracked.location(in: targetView)
+        }
+        return lastLocation
+    }
 
     private func activeAcceptedDirectCount(in event: UIEvent, fallback: Set<UITouch>) -> Int {
         let all = event.allTouches ?? fallback
@@ -450,6 +650,7 @@ private final class BoxLassoTouchGesture: UIGestureRecognizer {
         if let pencil = touches.first(where: { $0.type == .pencil }), shouldAcceptTouch?(pencil) ?? true {
             StylusActivityTracker.shared.beginStylusTouch(source: self)
             trackedTouch = pencil
+            lastLocation = pencil.location(in: view)
             state = .began
             return
         }
@@ -463,6 +664,7 @@ private final class BoxLassoTouchGesture: UIGestureRecognizer {
             return
         }
         trackedTouch = direct
+        lastLocation = direct.location(in: view)
         state = .began
     }
 
@@ -472,6 +674,7 @@ private final class BoxLassoTouchGesture: UIGestureRecognizer {
         if tracked.type == .pencil {
             if touches.contains(tracked) {
                 StylusActivityTracker.shared.recordStylusActivity(source: self)
+                lastLocation = tracked.location(in: view)
                 state = .changed
             }
             return
@@ -482,6 +685,7 @@ private final class BoxLassoTouchGesture: UIGestureRecognizer {
             return
         }
         if touches.contains(tracked) {
+            lastLocation = tracked.location(in: view)
             state = .changed
         }
     }
@@ -489,6 +693,7 @@ private final class BoxLassoTouchGesture: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
         if let tracked = trackedTouch, touches.contains(tracked) {
+            lastLocation = tracked.location(in: view)
             if tracked.type == .pencil {
                 StylusActivityTracker.shared.endStylusTouch(source: self)
             }
@@ -500,6 +705,7 @@ private final class BoxLassoTouchGesture: UIGestureRecognizer {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
         if let tracked = trackedTouch, touches.contains(tracked) {
+            lastLocation = tracked.location(in: view)
             if tracked.type == .pencil {
                 StylusActivityTracker.shared.endStylusTouch(source: self)
             }
