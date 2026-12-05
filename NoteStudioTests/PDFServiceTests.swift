@@ -117,6 +117,54 @@ final class PDFServiceTests: XCTestCase {
         XCTAssertEqual(filtered[0].title, "1.1 Homeostasis")
     }
 
+    func testActiveOutlinePathVisibleNodesAndActiveBookmarkResolution() {
+        let sec1_1 = PDFOutlineNode(id: "o-0-0", title: "1.1 Intro", pageIndex: 2, level: 1, children: [])
+        let sec1_2_1 = PDFOutlineNode(id: "o-0-1-0", title: "1.2.1 Details", pageIndex: 8, level: 2, children: [])
+        let sec1_2 = PDFOutlineNode(id: "o-0-1", title: "1.2 Core", pageIndex: 5, level: 1, children: [sec1_2_1])
+        let ch1 = PDFOutlineNode(id: "o-0", title: "Chapter 1", pageIndex: 2, level: 0, children: [sec1_1, sec1_2])
+        let ch2 = PDFOutlineNode(id: "o-1", title: "Chapter 2", pageIndex: 20, level: 0, children: [])
+        let partGroup = PDFOutlineNode(id: "o-2", title: "Part II", pageIndex: nil, level: 0, children: [
+            PDFOutlineNode(id: "o-2-0", title: "Chapter 3", pageIndex: 30, level: 1, children: [])
+        ])
+        let backToTOC = PDFOutlineNode(id: "o-3", title: "Table of Contents", pageIndex: 1, level: 0, children: [])
+        let tree = [ch1, ch2, partGroup, backToTOC]
+
+        // Before first outline page -> no active node
+        XCTAssertTrue(PDFOutlineNode.activePath(in: tree, for: 0).isEmpty)
+
+        // Exact page match prefers deepest child on same page
+        XCTAssertEqual(PDFOutlineNode.activePath(in: tree, for: 2).map(\.id), ["o-0", "o-0-0"])
+
+        // Intermediate page inside nested subsection returns full ancestor path
+        let deepPath = PDFOutlineNode.activePath(in: tree, for: 14)
+        XCTAssertEqual(deepPath.map(\.id), ["o-0", "o-0-1", "o-0-1-0"])
+
+        // Container node with nil pageIndex is included in ancestor path for its child,
+        // and out-of-order TOC link at end does not hijack the active section
+        let groupPath = PDFOutlineNode.activePath(in: tree, for: 35)
+        XCTAssertEqual(groupPath.map(\.id), ["o-2", "o-2-0"])
+
+        // Visible nodes respects expandedIDs
+        XCTAssertEqual(PDFOutlineNode.visibleNodes(in: tree, expandedIDs: []).map(\.id), ["o-0", "o-1", "o-2", "o-3"])
+        let expandedAncestors = Set(deepPath.dropLast().map(\.id))
+        let visibleWithActive = PDFOutlineNode.visibleNodes(in: tree, expandedIDs: expandedAncestors).map(\.id)
+        XCTAssertTrue(visibleWithActive.contains("o-0-1-0"))
+        XCTAssertFalse(visibleWithActive.contains("o-2-0"))
+
+        // Active bookmark resolves exact match, nearest preceding bookmark, and nil before first
+        let p2 = UUID(), p10 = UUID(), p25 = UUID()
+        let pageIndexByID = [p2: 2, p10: 10, p25: 25]
+        let bm1 = PageBookmark(pageID: p2, title: "Intro")
+        let bm2 = PageBookmark(pageID: p10, title: "Midterm")
+        let bm3 = PageBookmark(pageID: p25, title: "Final")
+        let bookmarks = [bm1, bm2, bm3]
+
+        XCTAssertNil(PageBookmark.activeBookmarkID(in: bookmarks, pageIndexByID: pageIndexByID, currentPageIndex: 1))
+        XCTAssertEqual(PageBookmark.activeBookmarkID(in: bookmarks, pageIndexByID: pageIndexByID, currentPageIndex: 10), bm2.id)
+        XCTAssertEqual(PageBookmark.activeBookmarkID(in: bookmarks, pageIndexByID: pageIndexByID, currentPageIndex: 18), bm2.id)
+        XCTAssertEqual(PageBookmark.activeBookmarkID(in: bookmarks, pageIndexByID: pageIndexByID, currentPageIndex: 40), bm3.id)
+    }
+
     @MainActor
     func testImportPDFAsyncAndThumbnailCache() async throws {
         let doc = PDFDocument()

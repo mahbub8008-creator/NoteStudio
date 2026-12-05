@@ -20,6 +20,23 @@ struct PageBookmark: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.colorHex = colorHex
         self.createdAt = createdAt
     }
+
+    static func activeBookmarkID(
+        in bookmarks: [PageBookmark],
+        pageIndexByID: [UUID: Int],
+        currentPageIndex: Int
+    ) -> UUID? {
+        var bestID: UUID?
+        var bestPageIndex = -1
+        for bookmark in bookmarks {
+            guard let idx = pageIndexByID[bookmark.pageID], idx <= currentPageIndex else { continue }
+            if idx >= bestPageIndex {
+                bestPageIndex = idx
+                bestID = bookmark.id
+            }
+        }
+        return bestID
+    }
 }
 
 struct PDFOutlineNode: Identifiable, Equatable, Hashable, Sendable {
@@ -43,6 +60,43 @@ struct PDFOutlineNode: Identifiable, Equatable, Hashable, Sendable {
                     result.append(node)
                 }
                 if !node.children.isEmpty {
+                    walk(node.children)
+                }
+            }
+        }
+
+        walk(nodes)
+        return result
+    }
+
+    static func activePath(in nodes: [PDFOutlineNode], for currentPageIndex: Int) -> [PDFOutlineNode] {
+        var bestPath: [PDFOutlineNode] = []
+        var bestPageIndex = -1
+
+        func walk(_ list: [PDFOutlineNode], ancestors: [PDFOutlineNode]) {
+            for node in list {
+                let path = ancestors + [node]
+                if let pageIdx = node.pageIndex, pageIdx <= currentPageIndex, pageIdx >= bestPageIndex {
+                    bestPageIndex = pageIdx
+                    bestPath = path
+                }
+                if !node.children.isEmpty {
+                    walk(node.children, ancestors: path)
+                }
+            }
+        }
+
+        walk(nodes, ancestors: [])
+        return bestPath
+    }
+
+    static func visibleNodes(in nodes: [PDFOutlineNode], expandedIDs: Set<String>) -> [PDFOutlineNode] {
+        var result: [PDFOutlineNode] = []
+
+        func walk(_ list: [PDFOutlineNode]) {
+            for node in list {
+                result.append(node)
+                if !node.children.isEmpty && expandedIDs.contains(node.id) {
                     walk(node.children)
                 }
             }

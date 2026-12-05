@@ -1,5 +1,102 @@
+import CoreGraphics
 import Foundation
 import Observation
+
+enum ThumbnailSize: String, Codable, CaseIterable, Identifiable, Sendable {
+    case small
+    case medium
+    case large
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .small: return "Small"
+        case .medium: return "Medium"
+        case .large: return "Large"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .small: return "square.grid.3x3"
+        case .medium: return "square.grid.2x2"
+        case .large: return "rectangle.grid.1x2"
+        }
+    }
+
+    var noteColumnMinimum: CGFloat {
+        switch self {
+        case .small: return 130
+        case .medium: return 200
+        case .large: return 280
+        }
+    }
+
+    var noteColumnMaximum: CGFloat {
+        switch self {
+        case .small: return 170
+        case .medium: return 260
+        case .large: return 380
+        }
+    }
+
+    var noteGridSpacing: CGFloat {
+        switch self {
+        case .small: return 12
+        case .medium: return 18
+        case .large: return 22
+        }
+    }
+
+    var noteThumbnailHeight: CGFloat {
+        switch self {
+        case .small: return 125
+        case .medium: return 190
+        case .large: return 275
+        }
+    }
+
+    var pageColumnMinimum: CGFloat {
+        switch self {
+        case .small: return 105
+        case .medium: return 155
+        case .large: return 270
+        }
+    }
+
+    var pageColumnMaximum: CGFloat {
+        switch self {
+        case .small: return 135
+        case .medium: return 200
+        case .large: return 420
+        }
+    }
+
+    var pageGridSpacing: CGFloat {
+        switch self {
+        case .small: return 10
+        case .medium: return 14
+        case .large: return 20
+        }
+    }
+
+    var pageThumbnailHeight: CGFloat {
+        switch self {
+        case .small: return 125
+        case .medium: return 195
+        case .large: return 340
+        }
+    }
+
+    var pageRenderSize: CGSize {
+        switch self {
+        case .small: return CGSize(width: 180, height: 230)
+        case .medium: return CGSize(width: 240, height: 310)
+        case .large: return CGSize(width: 480, height: 620)
+        }
+    }
+}
 
 @Observable
 final class AppSettings {
@@ -179,6 +276,14 @@ final class AppSettings {
         didSet { defaults.set(tapePattern.rawValue, forKey: Keys.tapePattern) }
     }
 
+    var notesThumbnailSize: ThumbnailSize {
+        didSet { defaults.set(notesThumbnailSize.rawValue, forKey: Keys.notesThumbnailSize) }
+    }
+
+    var pagesThumbnailSize: ThumbnailSize {
+        didSet { defaults.set(pagesThumbnailSize.rawValue, forKey: Keys.pagesThumbnailSize) }
+    }
+
     private enum Keys {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
@@ -221,6 +326,8 @@ final class AppSettings {
         static let laserColorHex = "settings.laserColorHex"
         static let tapeColorHex = "settings.tapeColorHex"
         static let tapePattern = "settings.tapePattern"
+        static let notesThumbnailSize = "settings.notesThumbnailSize"
+        static let pagesThumbnailSize = "settings.pagesThumbnailSize"
         static let didAlignTopToolbarRowV1 = "settings.didAlignTopToolbarRowV1"
     }
 
@@ -395,6 +502,12 @@ final class AppSettings {
 
         let tapePatternRaw = defaults.string(forKey: Keys.tapePattern) ?? TapePattern.striped.rawValue
         self.tapePattern = TapePattern(rawValue: tapePatternRaw) ?? .striped
+
+        let notesThumbRaw = defaults.string(forKey: Keys.notesThumbnailSize) ?? ThumbnailSize.medium.rawValue
+        self.notesThumbnailSize = ThumbnailSize(rawValue: notesThumbRaw) ?? .medium
+
+        let pagesThumbRaw = defaults.string(forKey: Keys.pagesThumbnailSize) ?? ThumbnailSize.medium.rawValue
+        self.pagesThumbnailSize = ThumbnailSize(rawValue: pagesThumbRaw) ?? .medium
 
         if defaults.object(forKey: Keys.toolbarScale) == nil {
             self.toolbarScale = AppSettings.defaultToolbarScale

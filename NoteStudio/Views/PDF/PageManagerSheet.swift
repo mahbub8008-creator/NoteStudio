@@ -5,6 +5,7 @@ import SwiftUI
 struct PageManagerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(AppSettings.self) private var settings
 
     let note: NoteDocument
     @Binding var currentPageIndex: Int
@@ -15,6 +16,7 @@ struct PageManagerSheet: View {
     @State private var selectedTab: PageNavigatorTab
     @State private var bookmarks: [PageBookmark] = []
     @State private var outlineNodes: [PDFOutlineNode] = []
+    @State private var expandedOutlineIDs: Set<String> = []
     @State private var sharedPDFDocument: PDFDocument?
     @State private var isLoadingOutline: Bool = false
     @State private var jumpPageText: String = ""
@@ -38,9 +40,15 @@ struct PageManagerSheet: View {
         self._selectedTab = State(initialValue: resolvedInitial)
     }
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 150, maximum: 190), spacing: 16)
-    ]
+    private var columns: [GridItem] {
+        let size = settings.pagesThumbnailSize
+        return [
+            GridItem(
+                .adaptive(minimum: size.pageColumnMinimum, maximum: size.pageColumnMaximum),
+                spacing: size.pageGridSpacing
+            )
+        ]
+    }
 
     private var availableTabs: [PageNavigatorTab] {
         note.kind == .pdf ? [.pages, .bookmarks, .outline] : [.pages, .bookmarks]
@@ -61,7 +69,25 @@ struct PageManagerSheet: View {
             }
     }
 
+    private var activeBookmarkID: UUID? {
+        PageBookmark.activeBookmarkID(
+            in: sortedBookmarks,
+            pageIndexByID: pageIndexByID,
+            currentPageIndex: currentPageIndex
+        )
+    }
+
+    private var activeOutlinePath: [PDFOutlineNode] {
+        PDFOutlineNode.activePath(in: outlineNodes, for: currentPageIndex)
+    }
+
+    private var hasNestedOutline: Bool {
+        outlineNodes.contains { !$0.children.isEmpty }
+    }
+
     var body: some View {
+        @Bindable var bindableSettings = settings
+
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Navigator", selection: $selectedTab) {
@@ -93,12 +119,22 @@ struct PageManagerSheet: View {
             .background(StudioTheme.canvas)
             .navigationTitle(navigationTitle)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
                     if selectedTab == .pages {
                         Button {
                             insertBlank(after: currentPageIndex)
                         } label: {
                             Label("Insert Page", systemImage: "plus")
+                        }
+
+                        Menu {
+                            Picker("Thumbnail Size", selection: $bindableSettings.pagesThumbnailSize) {
+                                ForEach(ThumbnailSize.allCases) { size in
+                                    Label(size.displayName, systemImage: size.iconName).tag(size)
+                                }
+                            }
+                        } label: {
+                            Label("Thumbnail Size", systemImage: settings.pagesThumbnailSize.iconName)
                         }
                     } else if selectedTab == .bookmarks {
                         Button {
@@ -169,24 +205,36 @@ struct PageManagerSheet: View {
                 .padding(.top, 10)
             }
 
+            let size = settings.pagesThumbnailSize
+            let isSmall = (size == .small)
+            let isLarge = (size == .large)
+            let thumbRadius: CGFloat = isSmall ? 7 : (isLarge ? 12 : 10)
+            let cardRadius: CGFloat = isSmall ? 11 : (isLarge ? 16 : 14)
+            let cardPadding: CGFloat = isSmall ? 5 : (isLarge ? 10 : 8)
+
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 18) {
+                    LazyVGrid(columns: columns, spacing: size.pageGridSpacing) {
                         ForEach(Array(note.pages.enumerated()), id: \.element.id) { index, pageMeta in
                             let pageBookmark = bookmarks.first { $0.pageID == pageMeta.id }
                             let isCurrent = (currentPageIndex == index)
-                            VStack(spacing: 8) {
+                            let pageLabelFont: Font = (isSmall ? Font.caption2 : (isLarge ? Font.subheadline : Font.caption))
+                                .monospacedDigit()
+                                .weight(isCurrent ? .bold : .semibold)
+
+                            VStack(spacing: isSmall ? 5 : 8) {
                                 ZStack(alignment: .topTrailing) {
                                     PageThumbnailView(
                                         note: note,
                                         pageIndex: index,
                                         pageMeta: pageMeta,
-                                        pdfDocument: sharedPDFDocument
+                                        pdfDocument: sharedPDFDocument,
+                                        targetSize: size.pageRenderSize
                                     )
-                                        .frame(height: 195)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .frame(height: size.pageThumbnailHeight)
+                                    .clipShape(RoundedRectangle(cornerRadius: thumbRadius))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 10)
+                                        RoundedRectangle(cornerRadius: thumbRadius)
                                             .stroke(
                                                 isCurrent ? StudioTheme.accent : StudioTheme.border,
                                                 lineWidth: isCurrent ? 2.5 : 1
@@ -195,13 +243,13 @@ struct PageManagerSheet: View {
                                     .overlay(alignment: .topLeading) {
                                         if isCurrent {
                                             Text("Current")
-                                                .font(.caption2.weight(.bold))
+                                                .font(isSmall ? Font.system(size: 9, weight: .bold) : Font.caption2.weight(.bold))
                                                 .foregroundStyle(StudioTheme.accentOn)
-                                                .padding(.horizontal, 7)
-                                                .padding(.vertical, 3)
+                                                .padding(.horizontal, isSmall ? 5 : 7)
+                                                .padding(.vertical, isSmall ? 2 : 3)
                                                 .background(StudioTheme.accent, in: Capsule())
                                                 .shadow(color: StudioTheme.shadow, radius: 2, x: 0, y: 1)
-                                                .padding(7)
+                                                .padding(isSmall ? 4 : 7)
                                         }
                                     }
                                     .onTapGesture {
@@ -211,24 +259,26 @@ struct PageManagerSheet: View {
 
                                     if let pageBookmark {
                                         Image(systemName: "bookmark.fill")
-                                            .font(.title3)
+                                            .font(isSmall ? .callout : .title3)
                                             .foregroundStyle(Color(hex: pageBookmark.colorHex))
                                             .shadow(color: .black.opacity(0.22), radius: 2, x: 0, y: 1)
-                                            .padding(8)
+                                            .padding(isSmall ? 5 : 8)
                                     }
                                 }
 
-                                HStack(spacing: 6) {
+                                HStack(spacing: isSmall ? 4 : 6) {
                                     Text("Page \(index + 1)")
-                                        .font(.caption.monospacedDigit().weight(isCurrent ? .bold : .semibold))
+                                        .font(pageLabelFont)
                                         .foregroundStyle(isCurrent ? StudioTheme.accent : StudioTheme.textPrimary)
-                                    Spacer()
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                    Spacer(minLength: 2)
                                     Button {
                                         toggleBookmark(for: pageMeta.id, pageIndex: index)
                                     } label: {
                                         Image(systemName: pageBookmark != nil ? "bookmark.fill" : "bookmark")
-                                            .font(.subheadline)
-                                            .foregroundStyle(pageBookmark.map { Color(hex: $0.colorHex) } ?? .secondary)
+                                            .font(isSmall ? .caption : .subheadline)
+                                            .foregroundStyle(pageBookmark.map { Color(hex: $0.colorHex) } ?? StudioTheme.textSecondary)
                                     }
                                     .buttonStyle(.plain)
 
@@ -294,16 +344,17 @@ struct PageManagerSheet: View {
                                         }
                                     } label: {
                                         Image(systemName: "ellipsis.circle")
-                                            .font(.title3)
+                                            .font(isSmall ? .callout : .title3)
                                     }
                                 }
                             }
-                            .padding(8)
-                            .studioCard(cornerRadius: 14, isSelected: isCurrent)
+                            .padding(cardPadding)
+                            .studioCard(cornerRadius: cardRadius, isSelected: isCurrent)
                             .id(pageMeta.id)
                         }
                     }
-                    .padding(16)
+                    .padding(isSmall ? 12 : 16)
+                    .animation(.easeInOut(duration: 0.2), value: settings.pagesThumbnailSize)
                 }
                 .onAppear {
                     scrollToCurrentPage(using: proxy)
@@ -314,6 +365,11 @@ struct PageManagerSheet: View {
                     }
                 }
                 .onChange(of: currentPageIndex) { _, _ in
+                    if selectedTab == .pages {
+                        scrollToCurrentPage(using: proxy)
+                    }
+                }
+                .onChange(of: settings.pagesThumbnailSize) { _, _ in
                     if selectedTab == .pages {
                         scrollToCurrentPage(using: proxy)
                     }
@@ -338,86 +394,133 @@ struct PageManagerSheet: View {
                 .buttonStyle(.borderedProminent)
             }
         } else {
-            List {
-                ForEach(sortedBookmarks) { bookmark in
-                    if let pageIdx = pageIndexByID[bookmark.pageID], note.pages.indices.contains(pageIdx) {
-                        let pageMeta = note.pages[pageIdx]
-                        Button {
-                            currentPageIndex = pageIdx
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 12) {
-                                PageThumbnailView(
-                                    note: note,
-                                    pageIndex: pageIdx,
-                                    pageMeta: pageMeta,
-                                    pdfDocument: sharedPDFDocument
-                                )
-                                    .frame(width: 44, height: 56)
-                                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.primary.opacity(0.15), lineWidth: 0.8))
+            let currentActiveID = activeBookmarkID
+            let activeBookmark = currentActiveID.flatMap { id in sortedBookmarks.first { $0.id == id } }
 
-                                Image(systemName: "bookmark.fill")
-                                    .foregroundStyle(Color(hex: bookmark.colorHex))
+            ScrollViewReader { proxy in
+                VStack(spacing: 0) {
+                    if let activeBookmark, let activePageIdx = pageIndexByID[activeBookmark.pageID] {
+                        activeItemBanner(
+                            title: activeBookmark.title,
+                            pageIndex: activePageIdx,
+                            icon: "bookmark.fill",
+                            tint: Color(hex: activeBookmark.colorHex)
+                        ) {
+                            scrollToActiveBookmark(using: proxy, animated: true)
+                        }
+                        .padding(.top, 10)
+                    }
 
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(bookmark.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(2)
-                                    HStack(spacing: 6) {
-                                        Text("Page \(pageIdx + 1)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        if pageIdx == currentPageIndex {
-                                            Text("Current")
-                                                .font(.caption2.weight(.semibold))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 1.5)
-                                                .background(StudioTheme.accentSoft, in: Capsule())
-                                                .foregroundStyle(StudioTheme.accent)
+                    List {
+                        ForEach(sortedBookmarks) { bookmark in
+                            if let pageIdx = pageIndexByID[bookmark.pageID], note.pages.indices.contains(pageIdx) {
+                                let pageMeta = note.pages[pageIdx]
+                                let isActive = (bookmark.id == currentActiveID)
+                                let isExactPage = (pageIdx == currentPageIndex)
+                                Button {
+                                    currentPageIndex = pageIdx
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        PageThumbnailView(
+                                            note: note,
+                                            pageIndex: pageIdx,
+                                            pageMeta: pageMeta,
+                                            pdfDocument: sharedPDFDocument,
+                                            targetSize: CGSize(width: 120, height: 155)
+                                        )
+                                        .frame(width: 44, height: 56)
+                                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 5)
+                                                .stroke(
+                                                    isActive ? StudioTheme.accent : Color.primary.opacity(0.15),
+                                                    lineWidth: isActive ? 2 : 0.8
+                                                )
+                                        )
+
+                                        Image(systemName: "bookmark.fill")
+                                            .foregroundStyle(Color(hex: bookmark.colorHex))
+
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(bookmark.title)
+                                                .font(.subheadline.weight(isActive ? .bold : .semibold))
+                                                .foregroundStyle(isActive ? StudioTheme.accent : StudioTheme.textPrimary)
+                                                .lineLimit(2)
+                                            HStack(spacing: 6) {
+                                                Text("Page \(pageIdx + 1)")
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(isActive ? StudioTheme.accent : StudioTheme.textSecondary)
+                                                if isActive {
+                                                    Text(isExactPage ? "Current" : "Active")
+                                                        .font(.caption2.weight(.bold))
+                                                        .padding(.horizontal, 6)
+                                                        .padding(.vertical, 1.5)
+                                                        .background(StudioTheme.accent, in: Capsule())
+                                                        .foregroundStyle(StudioTheme.accentOn)
+                                                }
+                                            }
                                         }
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption)
+                                            .foregroundStyle(isActive ? StudioTheme.accent : StudioTheme.textSecondary.opacity(0.5))
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                                .listRowBackground(isActive ? StudioTheme.accentSoft : StudioTheme.surfaceElevated)
+                                .id(bookmark.id)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        deleteBookmark(bookmark.id)
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                    Button {
+                                        editingBookmark = bookmark
+                                    } label: {
+                                        Label("Edit", systemImage: "pencil")
+                                    }
+                                    .tint(.blue)
+                                }
+                                .contextMenu {
+                                    Button {
+                                        editingBookmark = bookmark
+                                    } label: {
+                                        Label("Rename / Color", systemImage: "pencil")
+                                    }
+                                    Button(role: .destructive) {
+                                        deleteBookmark(bookmark.id)
+                                    } label: {
+                                        Label("Delete Bookmark", systemImage: "trash")
                                     }
                                 }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption)
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        .listRowBackground(StudioTheme.surfaceElevated)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                deleteBookmark(bookmark.id)
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                            Button {
-                                editingBookmark = bookmark
-                            } label: {
-                                Label("Edit", systemImage: "pencil")
-                            }
-                            .tint(.blue)
-                        }
-                        .contextMenu {
-                            Button {
-                                editingBookmark = bookmark
-                            } label: {
-                                Label("Rename / Color", systemImage: "pencil")
-                            }
-                            Button(role: .destructive) {
-                                deleteBookmark(bookmark.id)
-                            } label: {
-                                Label("Delete Bookmark", systemImage: "trash")
                             }
                         }
                     }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                    .background(StudioTheme.canvas)
+                }
+                .onAppear {
+                    scrollToActiveBookmark(using: proxy, animated: false)
+                }
+                .onChange(of: selectedTab) { _, newTab in
+                    if newTab == .bookmarks {
+                        scrollToActiveBookmark(using: proxy, animated: false)
+                    }
+                }
+                .onChange(of: currentPageIndex) { _, _ in
+                    if selectedTab == .bookmarks {
+                        scrollToActiveBookmark(using: proxy, animated: false)
+                    }
+                }
+                .onChange(of: bookmarks) { _, _ in
+                    if selectedTab == .bookmarks {
+                        scrollToActiveBookmark(using: proxy, animated: false)
+                    }
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(StudioTheme.canvas)
         }
     }
 
@@ -443,77 +546,231 @@ struct PageManagerSheet: View {
                 .buttonStyle(.borderedProminent)
             }
         } else {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("Search outline...", text: $outlineSearchQuery)
-                        .textFieldStyle(.plain)
-                    if !outlineSearchQuery.isEmpty {
-                        Button {
-                            outlineSearchQuery = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(StudioTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(StudioTheme.border, lineWidth: 1))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+            let activePath = activeOutlinePath
+            let activeNode = activePath.last
+            let activeID = activeNode?.id
+            let activeAncestors = Set(activePath.dropLast().map(\.id))
+            let trimmedQuery = outlineSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-                let trimmedQuery = outlineSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmedQuery.isEmpty {
-                    List(outlineNodes, children: \.optionalChildren) { node in
-                        outlineRow(for: node, indentSearch: false)
-                            .listRowBackground(StudioTheme.surfaceElevated)
+            ScrollViewReader { proxy in
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField("Search outline...", text: $outlineSearchQuery)
+                            .textFieldStyle(.plain)
+                        if !outlineSearchQuery.isEmpty {
+                            Button {
+                                outlineSearchQuery = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
-                    .background(StudioTheme.canvas)
-                } else {
-                    let matches = PDFOutlineNode.flattened(outlineNodes, matching: trimmedQuery)
-                    if matches.isEmpty {
-                        ContentUnavailableView.search(text: trimmedQuery)
-                    } else {
-                        List(matches) { node in
-                            outlineRow(for: node, indentSearch: true)
-                                .listRowBackground(StudioTheme.surfaceElevated)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(StudioTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(StudioTheme.border, lineWidth: 1))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+
+                    if let activeNode {
+                        activeItemBanner(
+                            title: activeNode.title,
+                            pageIndex: activeNode.pageIndex,
+                            icon: "list.bullet.indent",
+                            tint: StudioTheme.accent
+                        ) {
+                            if !outlineSearchQuery.isEmpty {
+                                outlineSearchQuery = ""
+                            }
+                            focusActiveOutline(using: proxy, animated: true)
+                        }
+                    }
+
+                    if trimmedQuery.isEmpty {
+                        let visible = PDFOutlineNode.visibleNodes(in: outlineNodes, expandedIDs: expandedOutlineIDs)
+                        List {
+                            ForEach(visible) { node in
+                                let isActive = (node.id == activeID)
+                                outlineRow(
+                                    for: node,
+                                    indentSearch: false,
+                                    isActive: isActive,
+                                    isActiveAncestor: activeAncestors.contains(node.id)
+                                )
+                                .listRowBackground(isActive ? StudioTheme.accentSoft : StudioTheme.surfaceElevated)
+                                .id(node.id)
+                            }
                         }
                         .listStyle(.insetGrouped)
                         .scrollContentBackground(.hidden)
                         .background(StudioTheme.canvas)
+                    } else {
+                        let matches = PDFOutlineNode.flattened(outlineNodes, matching: trimmedQuery)
+                        if matches.isEmpty {
+                            ContentUnavailableView.search(text: trimmedQuery)
+                        } else {
+                            List {
+                                ForEach(matches) { node in
+                                    let isActive = (node.id == activeID)
+                                    outlineRow(
+                                        for: node,
+                                        indentSearch: true,
+                                        isActive: isActive,
+                                        isActiveAncestor: false
+                                    )
+                                    .listRowBackground(isActive ? StudioTheme.accentSoft : StudioTheme.surfaceElevated)
+                                    .id(node.id)
+                                }
+                            }
+                            .listStyle(.insetGrouped)
+                            .scrollContentBackground(.hidden)
+                            .background(StudioTheme.canvas)
+                        }
+                    }
+                }
+                .onAppear {
+                    focusActiveOutline(using: proxy, animated: false)
+                }
+                .onChange(of: selectedTab) { _, newTab in
+                    if newTab == .outline {
+                        focusActiveOutline(using: proxy, animated: false)
+                    }
+                }
+                .onChange(of: currentPageIndex) { _, _ in
+                    if selectedTab == .outline {
+                        focusActiveOutline(using: proxy, animated: false)
+                    }
+                }
+                .onChange(of: outlineNodes) { _, _ in
+                    if selectedTab == .outline {
+                        focusActiveOutline(using: proxy, animated: false)
+                    }
+                }
+                .onChange(of: outlineSearchQuery) { oldQuery, newQuery in
+                    if !oldQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       newQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        focusActiveOutline(using: proxy, animated: false)
                     }
                 }
             }
         }
     }
 
+    private func activeItemBanner(
+        title: String,
+        pageIndex: Int?,
+        icon: String,
+        tint: Color,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+                Text("Active:")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(StudioTheme.textSecondary)
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(StudioTheme.accent)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let pageIndex {
+                    Text("p. \(pageIndex + 1)")
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(StudioTheme.accentOn)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(StudioTheme.accent, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(StudioTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(StudioTheme.accentBorder, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+    }
+
     @ViewBuilder
-    private func outlineRow(for node: PDFOutlineNode, indentSearch: Bool) -> some View {
-        let isCurrent = (node.pageIndex == currentPageIndex)
+    private func outlineRow(
+        for node: PDFOutlineNode,
+        indentSearch: Bool,
+        isActive: Bool,
+        isActiveAncestor: Bool
+    ) -> some View {
+        let isExactPage = (node.pageIndex == currentPageIndex)
+        let isExpanded = expandedOutlineIDs.contains(node.id)
+        let isCollapsedActiveAncestor = isActiveAncestor && !isExpanded
         let targetPageID: UUID? = node.pageIndex.flatMap { note.pages.indices.contains($0) ? note.pages[$0].id : nil }
         let isBookmarked = targetPageID.map { pid in bookmarks.contains { $0.pageID == pid } } ?? false
+        let titleFont: Font = isActive
+            ? Font.subheadline.weight(.bold)
+            : (node.level == 0 ? Font.subheadline.weight(.semibold) : Font.subheadline)
+        let titleColor: Color = (isActive || isCollapsedActiveAncestor) ? StudioTheme.accent : StudioTheme.textPrimary
 
         HStack(spacing: 8) {
+            if !indentSearch && node.level > 0 {
+                Color.clear
+                    .frame(width: CGFloat(min(node.level, 5)) * 14, height: 1)
+            }
+
+            if !indentSearch {
+                if !node.children.isEmpty {
+                    Button {
+                        toggleOutlineExpansion(node.id)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isActive || isActiveAncestor ? StudioTheme.accent : StudioTheme.textSecondary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .frame(width: 22, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isExpanded ? "Collapse \(node.title)" : "Expand \(node.title)")
+                } else if hasNestedOutline {
+                    Color.clear
+                        .frame(width: 22, height: 1)
+                }
+            }
+
             Button {
                 if let idx = node.pageIndex, note.pages.indices.contains(idx) {
                     currentPageIndex = idx
                     dismiss()
+                } else if !indentSearch, !node.children.isEmpty {
+                    toggleOutlineExpansion(node.id)
                 }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Text(node.title)
-                        .font(node.level == 0 ? .subheadline.weight(.semibold) : .subheadline)
-                        .foregroundStyle(isCurrent ? StudioTheme.accent : StudioTheme.textPrimary)
+                        .font(titleFont)
+                        .foregroundStyle(titleColor)
                         .lineLimit(2)
                         .padding(.leading, indentSearch ? CGFloat(min(node.level, 4)) * 12 : 0)
 
-                    Spacer()
+                    Spacer(minLength: 4)
+
+                    if isActive {
+                        Text(isExactPage ? "Current" : "Active")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(StudioTheme.accentOn)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(StudioTheme.accent, in: Capsule())
+                    }
 
                     if let idx = node.pageIndex {
                         Text("p. \(idx + 1)")
@@ -521,16 +778,16 @@ struct PageManagerSheet: View {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(
-                                isCurrent ? StudioTheme.accentSoft : StudioTheme.surfaceWell,
+                                isActive ? StudioTheme.surfaceElevated : StudioTheme.surfaceWell,
                                 in: Capsule()
                             )
-                            .foregroundStyle(isCurrent ? StudioTheme.accent : StudioTheme.textSecondary)
+                            .foregroundStyle(isActive ? StudioTheme.accent : StudioTheme.textSecondary)
                     }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(node.pageIndex == nil)
+            .disabled(node.pageIndex == nil && (indentSearch || node.children.isEmpty))
 
             if let pid = targetPageID {
                 Button {
@@ -538,7 +795,7 @@ struct PageManagerSheet: View {
                 } label: {
                     Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                         .font(.subheadline)
-                        .foregroundStyle(isBookmarked ? Color(hex: "#F59E0B") : .secondary)
+                        .foregroundStyle(isBookmarked ? Color(hex: "#F59E0B") : StudioTheme.textSecondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -552,6 +809,7 @@ struct PageManagerSheet: View {
         guard note.kind == .pdf else {
             sharedPDFDocument = nil
             outlineNodes = []
+            expandedOutlineIDs = []
             return
         }
 
@@ -565,6 +823,9 @@ struct PageManagerSheet: View {
 
         sharedPDFDocument = loaded.0.document
         outlineNodes = loaded.1
+        expandedOutlineIDs.formUnion(
+            PDFOutlineNode.activePath(in: loaded.1, for: currentPageIndex).dropLast().map(\.id)
+        )
         isLoadingOutline = false
     }
 
@@ -582,15 +843,60 @@ struct PageManagerSheet: View {
         }
     }
 
+    private func toggleOutlineExpansion(_ id: String) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            if expandedOutlineIDs.contains(id) {
+                expandedOutlineIDs.remove(id)
+            } else {
+                expandedOutlineIDs.insert(id)
+            }
+        }
+    }
+
+    private func scrollToID<ID: Hashable & Sendable>(
+        _ id: ID,
+        using proxy: ScrollViewProxy,
+        animated: Bool,
+        delay: TimeInterval = 0.08
+    ) {
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            } else {
+                proxy.scrollTo(id, anchor: .center)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            if animated {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            } else {
+                proxy.scrollTo(id, anchor: .center)
+            }
+        }
+    }
+
     private func scrollToCurrentPage(using proxy: ScrollViewProxy) {
         guard note.pages.indices.contains(currentPageIndex) else { return }
-        let targetID = note.pages[currentPageIndex].id
-        DispatchQueue.main.async {
-            proxy.scrollTo(targetID, anchor: .center)
+        scrollToID(note.pages[currentPageIndex].id, using: proxy, animated: false)
+    }
+
+    private func scrollToActiveBookmark(using proxy: ScrollViewProxy, animated: Bool) {
+        guard let targetID = activeBookmarkID else { return }
+        scrollToID(targetID, using: proxy, animated: animated)
+    }
+
+    private func focusActiveOutline(using proxy: ScrollViewProxy, animated: Bool) {
+        let path = activeOutlinePath
+        guard let targetID = path.last?.id else { return }
+        let ancestors = path.dropLast().map(\.id)
+        if !ancestors.isEmpty {
+            expandedOutlineIDs.formUnion(ancestors)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            proxy.scrollTo(targetID, anchor: .center)
-        }
+        scrollToID(targetID, using: proxy, animated: animated, delay: 0.1)
     }
 
     private func jumpToEnteredPage() {
@@ -783,20 +1089,20 @@ private struct PageThumbnailView: View {
     let pageIndex: Int
     let pageMeta: PageMeta
     let pdfDocument: PDFDocument?
+    var targetSize: CGSize = CGSize(width: 240, height: 310)
 
     @State private var renderedPDFImage: UIImage?
-    private let targetSize = CGSize(width: 240, height: 310)
 
     var body: some View {
         ZStack {
             if note.kind == .pdf {
-                if let img = renderedPDFImage ?? PDFThumbnailCache.shared.cachedThumbnail(
+                if let img = PDFThumbnailCache.shared.cachedThumbnail(
                     noteID: note.id,
                     pageID: pageMeta.id,
                     pageIndex: pageIndex,
                     rotation: pageMeta.rotation,
                     size: targetSize
-                ) {
+                ) ?? renderedPDFImage {
                     Image(uiImage: img)
                         .resizable()
                         .scaledToFit()
@@ -814,7 +1120,10 @@ private struct PageThumbnailView: View {
                 )
                 let drawing = NoteFileStore.shared.loadDrawing(noteID: note.id, pageID: pageMeta.id)
                 if !drawing.strokes.isEmpty {
-                    let inkImg = drawing.image(from: CGRect(origin: .zero, size: PDFService.defaultPageSize), scale: 0.5)
+                    let inkImg = drawing.image(
+                        from: CGRect(origin: .zero, size: PDFService.defaultPageSize),
+                        scale: targetSize.width > 300 ? 1.0 : 0.5
+                    )
                     Image(uiImage: inkImg)
                         .resizable()
                         .scaledToFit()
@@ -822,7 +1131,7 @@ private struct PageThumbnailView: View {
             }
         }
         .background(Color.white)
-        .task(id: "\(pageMeta.id.uuidString)-\(pageIndex)-\(pageMeta.rotation)-\(pdfDocument != nil)") {
+        .task(id: "\(pageMeta.id.uuidString)-\(pageIndex)-\(pageMeta.rotation)-\(pdfDocument != nil)-\(Int(targetSize.width))x\(Int(targetSize.height))") {
             guard note.kind == .pdf, let doc = pdfDocument else { return }
             if let hit = PDFThumbnailCache.shared.cachedThumbnail(
                 noteID: note.id,

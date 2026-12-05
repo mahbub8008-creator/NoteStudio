@@ -5,6 +5,7 @@ struct NoteCardView: View {
     let note: NoteDocument
     let thumbnail: UIImage?
     var subjects: [SubjectFolder] = []
+    var thumbnailSize: ThumbnailSize = .medium
 
     var onOpen: () -> Void
     var onOpenInNewTab: (() -> Void)? = nil
@@ -18,8 +19,17 @@ struct NoteCardView: View {
     var onDeletePermanently: (() -> Void)?
 
     var body: some View {
+        let isSmall = (thumbnailSize == .small)
+        let isLarge = (thumbnailSize == .large)
+        let thumbCornerRadius: CGFloat = isSmall ? 9 : (isLarge ? 14 : 12)
+        let cardCornerRadius: CGFloat = isSmall ? 12 : (isLarge ? 18 : 16)
+        let cardPadding: CGFloat = isSmall ? 7 : (isLarge ? 12 : 10)
+        let titleFont: Font = isSmall
+            ? Font.caption.weight(.semibold)
+            : (isLarge ? Font.callout.weight(.semibold) : Font.subheadline.weight(.semibold))
+
         Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: isSmall ? 6 : 8) {
                 ZStack(alignment: .topTrailing) {
                     Group {
                         if let thumbnail {
@@ -30,60 +40,74 @@ struct NoteCardView: View {
                             PaperTemplateBackgroundView(template: note.template, theme: note.theme)
                         }
                     }
-                    .frame(height: 190)
+                    .frame(height: thumbnailSize.noteThumbnailHeight)
                     .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: thumbCornerRadius))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12)
+                        RoundedRectangle(cornerRadius: thumbCornerRadius)
                             .stroke(StudioTheme.border, lineWidth: 1)
                     )
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: isSmall ? 4 : 6) {
                         if note.kind != .blank {
-                            Label(note.kind.displayName, systemImage: note.kind.iconName)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(StudioTheme.textPrimary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .background(StudioTheme.surfaceElevated, in: Capsule())
-                                .overlay(Capsule().stroke(StudioTheme.border, lineWidth: 1))
+                            if isSmall {
+                                Image(systemName: note.kind.iconName)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(StudioTheme.textPrimary)
+                                    .padding(5)
+                                    .background(StudioTheme.surfaceElevated, in: Circle())
+                                    .overlay(Circle().stroke(StudioTheme.border, lineWidth: 1))
+                            } else {
+                                Label(note.kind.displayName, systemImage: note.kind.iconName)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(StudioTheme.textPrimary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 4)
+                                    .background(StudioTheme.surfaceElevated, in: Capsule())
+                                    .overlay(Capsule().stroke(StudioTheme.border, lineWidth: 1))
+                            }
                         }
                         if note.isFavorite {
                             Image(systemName: "star.fill")
-                                .font(.caption)
+                                .font(isSmall ? .caption2 : .caption)
                                 .foregroundStyle(.yellow)
-                                .padding(6)
+                                .padding(isSmall ? 4 : 6)
                                 .background(StudioTheme.surfaceElevated, in: Circle())
                                 .overlay(Circle().stroke(StudioTheme.border, lineWidth: 1))
                         }
                     }
-                    .padding(8)
+                    .padding(isSmall ? 5 : 8)
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: isSmall ? 2 : 3) {
                     Text(note.title)
-                        .font(.subheadline.weight(.semibold))
+                        .font(titleFont)
                         .foregroundStyle(StudioTheme.textPrimary)
                         .lineLimit(1)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: isSmall ? 4 : 6) {
                         if let subject = note.subject {
                             Circle()
                                 .fill(Color(hex: subject.colorHex))
-                                .frame(width: 8, height: 8)
-                            Text(subject.name)
-                                .lineLimit(1)
+                                .frame(width: isSmall ? 6 : 8, height: isSmall ? 6 : 8)
+                            if !isSmall {
+                                Text(subject.name)
+                                    .lineLimit(1)
+                            }
                         }
-                        Text("• \(note.pages.count)p")
-                        Spacer()
+                        Text(isSmall ? "\(note.pages.count)p" : "• \(note.pages.count)p")
+                            .layoutPriority(1)
+                        Spacer(minLength: 4)
                         Text(note.updatedAt.formatted(date: .abbreviated, time: .omitted))
+                            .lineLimit(1)
+                            .layoutPriority(1)
                     }
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(StudioTheme.textSecondary)
                 }
             }
-            .padding(10)
-            .studioCard(cornerRadius: 16)
+            .padding(cardPadding)
+            .studioCard(cornerRadius: cardCornerRadius)
         }
         .buttonStyle(.plain)
         .contextMenu {

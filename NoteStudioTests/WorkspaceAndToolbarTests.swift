@@ -528,4 +528,33 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertEqual(pkTool.color.hexString, "#2563EB")
         XCTAssertEqual(pkTool.width, 6.5, accuracy: 0.01)
     }
+
+    func testThumbnailSizePersistenceAndDimensions() throws {
+        let suiteName = "NoteStudioTests.ThumbnailSize.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings1 = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings1.notesThumbnailSize, .medium)
+        XCTAssertEqual(settings1.pagesThumbnailSize, .medium)
+
+        settings1.notesThumbnailSize = .large
+        settings1.pagesThumbnailSize = .small
+
+        let settings2 = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings2.notesThumbnailSize, .large)
+        XCTAssertEqual(settings2.pagesThumbnailSize, .small)
+
+        XCTAssertLessThan(ThumbnailSize.small.noteColumnMinimum, ThumbnailSize.medium.noteColumnMinimum)
+        XCTAssertLessThan(ThumbnailSize.medium.noteColumnMinimum, ThumbnailSize.large.noteColumnMinimum)
+        XCTAssertLessThan(ThumbnailSize.small.noteThumbnailHeight, ThumbnailSize.medium.noteThumbnailHeight)
+        XCTAssertLessThan(ThumbnailSize.medium.noteThumbnailHeight, ThumbnailSize.large.noteThumbnailHeight)
+
+        XCTAssertLessThan(ThumbnailSize.small.pageColumnMinimum, ThumbnailSize.medium.pageColumnMinimum)
+        XCTAssertLessThan(ThumbnailSize.medium.pageColumnMinimum, ThumbnailSize.large.pageColumnMinimum)
+        XCTAssertLessThan(ThumbnailSize.small.pageThumbnailHeight, ThumbnailSize.medium.pageThumbnailHeight)
+        XCTAssertLessThan(ThumbnailSize.medium.pageThumbnailHeight, ThumbnailSize.large.pageThumbnailHeight)
+        XCTAssertLessThan(ThumbnailSize.small.pageRenderSize.width, ThumbnailSize.medium.pageRenderSize.width)
+        XCTAssertLessThan(ThumbnailSize.medium.pageRenderSize.width, ThumbnailSize.large.pageRenderSize.width)
+    }
 }

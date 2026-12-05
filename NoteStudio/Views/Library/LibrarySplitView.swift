@@ -42,9 +42,15 @@ struct LibrarySplitView: View {
 
     @StateObject private var officeImporter = OfficeImportService()
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 200, maximum: 260), spacing: 18)
-    ]
+    private var columns: [GridItem] {
+        let size = settings.notesThumbnailSize
+        return [
+            GridItem(
+                .adaptive(minimum: size.noteColumnMinimum, maximum: size.noteColumnMaximum),
+                spacing: size.noteGridSpacing
+            )
+        ]
+    }
 
     private var currentSubject: SubjectFolder? {
         if case .subject(let id) = selectedFilter {
@@ -104,6 +110,8 @@ struct LibrarySplitView: View {
     }
 
     var body: some View {
+        @Bindable var bindableSettings = settings
+
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SubjectSidebarView(
                 selection: $selectedFilter,
@@ -133,12 +141,13 @@ struct LibrarySplitView: View {
                     .background(StudioTheme.canvas)
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: columns, spacing: 18) {
+                        LazyVGrid(columns: columns, spacing: settings.notesThumbnailSize.noteGridSpacing) {
                             ForEach(filteredNotes) { note in
                                 NoteCardView(
                                     note: note,
                                     thumbnail: NoteFileStore.shared.loadThumbnail(noteID: note.id),
                                     subjects: subjects,
+                                    thumbnailSize: settings.notesThumbnailSize,
                                     onOpen: { openNote(note) },
                                     onOpenInNewTab: { openNote(note) },
                                     onOpenSideBySide: { openNote(note, inSideBySide: true) },
@@ -159,7 +168,8 @@ struct LibrarySplitView: View {
                                 )
                             }
                         }
-                        .padding(20)
+                        .padding(settings.notesThumbnailSize == .small ? 14 : 20)
+                        .animation(.easeInOut(duration: 0.2), value: settings.notesThumbnailSize)
                     }
                     .background(StudioTheme.canvas)
                 }
@@ -186,6 +196,16 @@ struct LibrarySplitView: View {
                         } label: {
                             Label("Open Tabs (\(workspace.openNoteIDs.count))", systemImage: "rectangle.stack")
                         }
+                    }
+
+                    Menu {
+                        Picker("Thumbnail Size", selection: $bindableSettings.notesThumbnailSize) {
+                            ForEach(ThumbnailSize.allCases) { size in
+                                Label(size.displayName, systemImage: size.iconName).tag(size)
+                            }
+                        }
+                    } label: {
+                        Label("Thumbnail Size", systemImage: settings.notesThumbnailSize.iconName)
                     }
 
                     Menu {
