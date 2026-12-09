@@ -226,6 +226,8 @@ final class PaneBridge {
     var insertImageAction: ((Data, Bool) -> Void)?
     var insertSymbolStickerAction: ((String, String) -> Void)?
     var insertCustomStickerAction: ((Data) -> Void)?
+    var insertLinkAction: ((PageLinkAnchor) -> Void)?
+    var deleteLinkAction: ((UUID, UUID) -> Void)?
     var addPageAction: (() -> Void)?
     var exportPDFAction: ((Bool) -> Void)?
     var exportPackageAction: (() -> Void)?
@@ -252,6 +254,9 @@ struct MultiDocumentWorkspaceView: View {
 
     @State private var showPageManager = false
     @State private var showPDFSearch = false
+    @State private var showLinksPanel = false
+    @State private var linkController = LinkController.shared
+    @State private var linkRequest: LinkRequest?
     @State private var shareItem: ShareURLItem?
     @State private var alertMessage: String?
     @State private var splitDragStartRatio: CGFloat?
@@ -324,6 +329,20 @@ struct MultiDocumentWorkspaceView: View {
                 }
             }
             .coordinateSpace(name: "floatingWorkspace")
+            .sheet(item: $linkRequest, onDismiss: finishLinkRequest) { request in
+                LinkPickerSheet(
+                    notes: linkController.notes,
+                    sourceNoteID: request.noteID,
+                    sourcePageID: request.pageID,
+                    onPick: { targetNoteID, targetPageID in
+                        makeLink(request, targetNoteID: targetNoteID, targetPageID: targetPageID)
+                    },
+                    onCancel: {
+                        linkController.clearPending()
+                        linkRequest = nil
+                    }
+                )
+            }
         }
         .statusBarHidden(settings.hideStatusBar)
         .background(StudioTheme.canvas)
@@ -348,11 +367,102 @@ struct MultiDocumentWorkspaceView: View {
         }
         .onAppear {
             sanitizeOpenTabs()
+            refreshLinkCatalog()
+            linkRequest = linkController.pending
+        }
+        .onChange(of: linkController.pending) { _, request in
+            if let request {
+                linkRequest = request
+            }
         }
         .onChange(of: focusedNote?.id) { _, _ in
             if showPDFSearch && focusedNote?.kind != .pdf {
                 closePDFSearch()
             }
+        }
+        .onChange(of: allNotes.count) { _, _ in
+            refreshLinkCatalog()
+        }
+        .onChange(of: allNotes.map(\.title)) { _, _ in
+            refreshLinkCatalog()
+        }
+        .onChange(of: linkController.navigation) { _, request in
+            guard let request else { return }
+            linkController.clearNavigation()
+            openLinkedPage(noteID: request.noteID, pageID: request.pageID)
+        }
+    }
+
+    // MARK: - Page & Note Links
+
+    private func finishLinkRequest() {
+        linkController.clearPending()
+    }
+
+    private func refreshLinkCatalog() {
+        linkController.updateNotes(
+            activeNotes.map { note in
+                LinkNoteSummary(
+                    id: note.id,
+                    title: note.title,
+                    kind: note.kind,
+                    pages: note.pages.enumerated().map { pair in
+                        LinkPageSummary(id: pair.element.id, number: pair.offset + 1)
+                    }
+                )
+            }
+        )
+    }
+
+    private func makeLink(_ request: LinkRequest, targetNoteID: UUID, targetPageID: UUID) {
+        let target = linkController.summary(for: targetNoteID)
+        let pageNumber = target?.pages.first { $0.id == targetPageID }?.number ?? 1
+        let targetTitle = target?.title ?? "Note"
+        let anchor = PageLinkAnchor(
+            pageID: request.pageID,
+            targetNoteID: targetNoteID,
+            targetPageID: targetPageID,
+            rect: request.rect,
+            overlayID: request.overlayID,
+            label: "\(targetTitle) · Page \(pageNumber)"
+        )
+
+        let targetBridge: PaneBridge
+        if focusedNote?.id == request.noteID {
+            targetBridge = focusedBridge
+        } else if secondaryNote?.id == request.noteID {
+            targetBridge = secondaryBridge
+        } else {
+            targetBridge = primaryBridge
+        }
+        targetBridge.insertLinkAction?(anchor)
+        linkController.clearPending()
+        linkRequest = nil
+    }
+
+    private func openLinkedPage(noteID: UUID, pageID: UUID?) {
+        guard let target = activeNotes.first(where: { $0.id == noteID }) else {
+            alertMessage = "The linked note is not in your library. It may have been deleted."
+            return
+        }
+
+        let pages = target.pages
+        var index = 0
+        if let pageID, let found = pages.firstIndex(where: { $0.id == pageID }) {
+            index = found
+        }
+        index = max(0, min(index, max(0, pages.count - 1)))
+        let resolvedPageID = pages.indices.contains(index) ? pages[index].id : nil
+
+        if workspace.openNoteIDs.contains(target.id) {
+            workspace.selectTab(target.id)
+            let bridge = focusedBridge
+            DispatchQueue.main.async {
+                bridge.currentPageIndex = index
+            }
+        } else {
+            NoteFileStore.shared.saveLastPageIndex(index, pageID: resolvedPageID, for: target.id)
+            workspace.openNote(target.id)
         }
     }
 
@@ -538,6 +648,39 @@ struct MultiDocumentWorkspaceView: View {
                         .frame(
                             width: horizontalSizeClass == .compact ? nil : 420,
                             height: horizontalSizeClass == .compact ? nil : 580
+                        )
+                    }
+                }
+
+                if let note = focusedNote {
+                    Button {
+                        showLinksPanel = true
+                    } label: {
+                        Image(systemName: "link")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(showLinksPanel ? StudioTheme.accent : StudioTheme.textPrimary)
+                            .frame(width: 32, height: 30)
+                            .background(showLinksPanel ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Links and Backlinks")
+                    .popover(isPresented: $showLinksPanel, arrowEdge: .top) {
+                        NoteLinksSheet(
+                            note: note,
+                            allNotes: activeNotes,
+                            onOpen: { noteID, pageID in
+                                showLinksPanel = false
+                                openLinkedPage(noteID: noteID, pageID: pageID)
+                            },
+                            onDelete: { pageID, linkID in
+                                focusedBridge.deleteLinkAction?(pageID, linkID)
+                            },
+                            onClose: { showLinksPanel = false }
+                        )
+                        .frame(
+                            width: horizontalSizeClass == .compact ? nil : 400,
+                            height: horizontalSizeClass == .compact ? nil : 520
                         )
                     }
                 }
@@ -956,6 +1099,8 @@ struct DocumentPaneView: View {
         bridge.insertImageAction = { data, isSig in insertImage(data: data, isSignature: isSig) }
         bridge.insertSymbolStickerAction = { sym, hex in insertSymbolSticker(symbol: sym, tintHex: hex) }
         bridge.insertCustomStickerAction = { data in insertCustomSticker(data: data) }
+        bridge.insertLinkAction = { anchor in insertLink(anchor) }
+        bridge.deleteLinkAction = { pageID, linkID in deleteLink(pageID: pageID, linkID: linkID) }
         bridge.addPageAction = { addPageAtEnd() }
         bridge.exportPDFAction = { reveal in exportFlattenedPDF(revealTape: reveal) }
         bridge.exportPackageAction = { exportNotePackage() }
@@ -1043,6 +1188,22 @@ struct DocumentPaneView: View {
         overlaysByPage[activePageID] = payload
         persistOverlays(for: activePageID)
         session.selectMode(.formAndSelect)
+    }
+
+    private func insertLink(_ anchor: PageLinkAnchor) {
+        var payload = overlaysByPage[anchor.pageID]
+            ?? NoteFileStore.shared.loadOverlays(noteID: note.id, pageID: anchor.pageID)
+        payload.links.append(anchor)
+        overlaysByPage[anchor.pageID] = payload
+        persistOverlays(for: anchor.pageID)
+    }
+
+    private func deleteLink(pageID: UUID, linkID: UUID) {
+        var payload = overlaysByPage[pageID]
+            ?? NoteFileStore.shared.loadOverlays(noteID: note.id, pageID: pageID)
+        payload.links.removeAll { $0.id == linkID }
+        overlaysByPage[pageID] = payload
+        persistOverlays(for: pageID)
     }
 
     private func insertCustomSticker(data: Data) {

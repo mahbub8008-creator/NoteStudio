@@ -313,6 +313,44 @@ final class NoteFileStore {
         return current
     }
 
+    // MARK: - Page & Note Links
+
+    func deleteLink(noteID: UUID, pageID: UUID, linkID: UUID) {
+        var payload = loadOverlays(noteID: noteID, pageID: pageID)
+        let beforeCount = payload.links.count
+        payload.links.removeAll { $0.id == linkID }
+        guard payload.links.count != beforeCount else { return }
+        try? saveOverlays(payload, noteID: noteID, pageID: pageID)
+    }
+
+    /// Removes links that point at a deleted note, or at a deleted page of a note.
+    func pruneLinks(targetNoteID: UUID, targetPageID: UUID? = nil) {
+        guard let noteDirs = try? fm.contentsOfDirectory(at: notesRootURL, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for dir in noteDirs {
+            guard let sourceNoteID = UUID(uuidString: dir.lastPathComponent) else { continue }
+            let pagesDir = pagesDirectory(for: sourceNoteID)
+            guard let files = try? fm.contentsOfDirectory(at: pagesDir, includingPropertiesForKeys: nil) else {
+                continue
+            }
+            for file in files where file.lastPathComponent.hasSuffix(".overlays.json") {
+                let idString = String(file.lastPathComponent.dropLast(".overlays.json".count))
+                guard let pageID = UUID(uuidString: idString) else { continue }
+                var payload = loadOverlays(noteID: sourceNoteID, pageID: pageID)
+                let beforeCount = payload.links.count
+                payload.links.removeAll { link in
+                    guard link.targetNoteID == targetNoteID else { return false }
+                    guard let targetPageID else { return true }
+                    return link.targetPageID == targetPageID
+                }
+                if payload.links.count != beforeCount {
+                    try? saveOverlays(payload, noteID: sourceNoteID, pageID: pageID)
+                }
+            }
+        }
+    }
+
     // MARK: - View State (Last Opened Page)
 
     func loadViewState(for noteID: UUID) -> NoteViewState? {
@@ -483,6 +521,7 @@ final class NoteFileStore {
         if bookmarks.count != beforeCount {
             try? saveBookmarks(bookmarks, for: noteID)
         }
+        pruneLinks(targetNoteID: noteID, targetPageID: pageID)
     }
 
     func duplicatePageAssets(noteID: UUID, sourcePageID: UUID, targetPageID: UUID) throws {
@@ -501,11 +540,27 @@ final class NoteFileStore {
             try saveHighlights(duplicatedHighlights, noteID: noteID, pageID: targetPageID)
         }
         var payload = loadOverlays(noteID: noteID, pageID: sourcePageID)
-        payload.textBoxes = payload.textBoxes.map { var item = $0; item.id = UUID(); return item }
+        var textBoxIDMap: [UUID: UUID] = [:]
+        payload.textBoxes = payload.textBoxes.map { box in
+            var item = box
+            let newID = UUID()
+            textBoxIDMap[box.id] = newID
+            item.id = newID
+            return item
+        }
         payload.stickyNotes = payload.stickyNotes.map { var item = $0; item.id = UUID(); return item }
         payload.images = payload.images.map { var item = $0; item.id = UUID(); return item }
         payload.stickers = payload.stickers.map { var item = $0; item.id = UUID(); return item }
         payload.tapeStrips = payload.tapeStrips.map { var item = $0; item.id = UUID(); return item }
+        payload.links = payload.links.map { link in
+            var item = link
+            item.id = UUID()
+            item.pageID = targetPageID
+            if let overlayID = link.overlayID, let mapped = textBoxIDMap[overlayID] {
+                item.overlayID = mapped
+            }
+            return item
+        }
         try saveOverlays(payload, noteID: noteID, pageID: targetPageID)
     }
 
@@ -535,6 +590,7 @@ final class NoteFileStore {
         if fm.fileExists(atPath: dir.path) {
             try? fm.removeItem(at: dir)
         }
+        pruneLinks(targetNoteID: noteID)
     }
 
     // MARK: - Full Library ZIP Backup & Restore

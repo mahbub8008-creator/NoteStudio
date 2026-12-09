@@ -15,6 +15,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     var onRecolorSelection: ((String) -> Void)?
     var onDuplicateSelection: (() -> CGRect?)?
     var onDeleteSelection: (() -> Void)?
+    var onCreateLink: ((CGRect) -> Void)?
     var onClearSelection: (() -> Void)?
 
     private(set) var selectionBounds: CGRect?
@@ -27,6 +28,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     private let copyBtn = UIButton(type: .system)
     private var colorBtn: UIButton!
     private var dupBtn: UIButton!
+    private var linkBtn: UIButton!
     private var delBtn: UIButton!
     private var isColorPickerExpanded = false
     private var showingCopiedFeedback = false
@@ -110,12 +112,15 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
 
         colorBtn = makeBarButton(systemName: "paintpalette", tint: StudioTheme.uiTextPrimary, action: #selector(handleToggleColors))
         dupBtn = makeBarButton(systemName: "plus.square.on.square", tint: StudioTheme.uiTextPrimary, action: #selector(handleDuplicate))
+        linkBtn = makeBarButton(systemName: "link", tint: StudioTheme.uiTextPrimary, action: #selector(handleCreateLink))
+        linkBtn.accessibilityLabel = "Link Selection"
         delBtn = makeBarButton(systemName: "trash", tint: .systemRed, action: #selector(handleDelete))
         let doneBtn = makeBarButton(systemName: "xmark.circle.fill", tint: StudioTheme.uiTextSecondary, action: #selector(handleDone))
 
         buttonsRow.addArrangedSubview(copyBtn)
         buttonsRow.addArrangedSubview(colorBtn)
         buttonsRow.addArrangedSubview(dupBtn)
+        buttonsRow.addArrangedSubview(linkBtn)
         buttonsRow.addArrangedSubview(delBtn)
         buttonsRow.addArrangedSubview(doneBtn)
 
@@ -298,6 +303,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
 
         colorBtn.isHidden = !hasSelectedStrokes
         dupBtn.isHidden = !hasSelectedStrokes
+        linkBtn.isHidden = !hasSelectedStrokes
         delBtn.isHidden = !hasSelectedStrokes
         if !hasSelectedStrokes {
             isColorPickerExpanded = false
@@ -589,6 +595,11 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
             selectionBounds = updated
         }
         layoutSelectionChrome()
+    }
+
+    @objc private func handleCreateLink() {
+        guard let sel = selectionBounds, !sel.isEmpty else { return }
+        onCreateLink?(sel)
     }
 
     @objc private func handleDelete() {

@@ -64,6 +64,7 @@ struct BlankNotePagesView: View {
 
                                 OverlayCanvasLayer(
                                     noteID: note.id,
+                                    pageID: pageMeta.id,
                                     pageSize: baseSize,
                                     payload: bindingForPage(pageMeta.id),
                                     toolMode: toolMode,
@@ -202,6 +203,7 @@ private struct BlankPageRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> SinglePageCanvasUIView {
         let view = SinglePageCanvasUIView(pageID: pageID)
+        view.noteID = noteID
         view.showTemplateBackground = true
         view.applyTemplate(template, theme: theme)
         view.applyDrawing(NoteFileStore.shared.loadDrawing(noteID: noteID, pageID: pageID))

@@ -214,6 +214,7 @@ struct PageOverlaysPayload: Codable, Equatable {
     var images: [ImageOverlay]
     var stickers: [StickerOverlay]
     var tapeStrips: [TapeStripOverlay]
+    var links: [PageLinkAnchor]
     var whiteboardWidth: Double?
     var whiteboardHeight: Double?
 
@@ -223,6 +224,7 @@ struct PageOverlaysPayload: Codable, Equatable {
         images: [ImageOverlay] = [],
         stickers: [StickerOverlay] = [],
         tapeStrips: [TapeStripOverlay] = [],
+        links: [PageLinkAnchor] = [],
         whiteboardWidth: Double? = nil,
         whiteboardHeight: Double? = nil
     ) {
@@ -231,12 +233,13 @@ struct PageOverlaysPayload: Codable, Equatable {
         self.images = images
         self.stickers = stickers
         self.tapeStrips = tapeStrips
+        self.links = links
         self.whiteboardWidth = whiteboardWidth
         self.whiteboardHeight = whiteboardHeight
     }
 
     var isEmpty: Bool {
-        textBoxes.isEmpty && stickyNotes.isEmpty && images.isEmpty && stickers.isEmpty && tapeStrips.isEmpty
+        textBoxes.isEmpty && stickyNotes.isEmpty && images.isEmpty && stickers.isEmpty && tapeStrips.isEmpty && links.isEmpty
     }
 
     var whiteboardSize: CGSize? {
@@ -247,6 +250,46 @@ struct PageOverlaysPayload: Codable, Equatable {
     mutating func setWhiteboardSize(_ size: CGSize) {
         whiteboardWidth = Double(size.width)
         whiteboardHeight = Double(size.height)
+    }
+}
+
+extension PageOverlaysPayload {
+    enum PayloadCodingKeys: String, CodingKey {
+        case textBoxes
+        case stickyNotes
+        case images
+        case stickers
+        case tapeStrips
+        case links
+        case whiteboardWidth
+        case whiteboardHeight
+    }
+
+    /// Decodes older files that have no links key, so saved overlays are never lost.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: PayloadCodingKeys.self)
+        self.init(
+            textBoxes: try container.decodeIfPresent([TextBoxOverlay].self, forKey: .textBoxes) ?? [],
+            stickyNotes: try container.decodeIfPresent([StickyNoteOverlay].self, forKey: .stickyNotes) ?? [],
+            images: try container.decodeIfPresent([ImageOverlay].self, forKey: .images) ?? [],
+            stickers: try container.decodeIfPresent([StickerOverlay].self, forKey: .stickers) ?? [],
+            tapeStrips: try container.decodeIfPresent([TapeStripOverlay].self, forKey: .tapeStrips) ?? [],
+            links: try container.decodeIfPresent([PageLinkAnchor].self, forKey: .links) ?? [],
+            whiteboardWidth: try container.decodeIfPresent(Double.self, forKey: .whiteboardWidth),
+            whiteboardHeight: try container.decodeIfPresent(Double.self, forKey: .whiteboardHeight)
+        )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: PayloadCodingKeys.self)
+        try container.encode(textBoxes, forKey: .textBoxes)
+        try container.encode(stickyNotes, forKey: .stickyNotes)
+        try container.encode(images, forKey: .images)
+        try container.encode(stickers, forKey: .stickers)
+        try container.encode(tapeStrips, forKey: .tapeStrips)
+        try container.encode(links, forKey: .links)
+        try container.encodeIfPresent(whiteboardWidth, forKey: .whiteboardWidth)
+        try container.encodeIfPresent(whiteboardHeight, forKey: .whiteboardHeight)
     }
 }
 

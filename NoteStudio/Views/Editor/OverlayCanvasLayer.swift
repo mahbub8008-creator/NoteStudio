@@ -3,6 +3,7 @@ import UIKit
 
 struct OverlayCanvasLayer: View {
     let noteID: UUID
+    let pageID: UUID
     let pageSize: CGSize
     @Binding var payload: PageOverlaysPayload
     let toolMode: EditorToolMode
@@ -184,8 +185,17 @@ struct OverlayCanvasLayer: View {
                     onSelect: { selectedOverlayID = box.id },
                     onCommit: onChanged,
                     onDelete: {
+                        payload.links.removeAll { $0.overlayID == box.id }
                         payload.textBoxes.removeAll { $0.id == box.id }
                         onChanged()
+                    },
+                    onRequestLink: {
+                        LinkController.shared.requestLink(
+                            noteID: noteID,
+                            pageID: pageID,
+                            rect: box.frame,
+                            overlayID: box.id
+                        )
                     }
                 ) {
                     TextBoxContentView(
@@ -228,6 +238,26 @@ struct OverlayCanvasLayer: View {
                         }
                 }
             }
+
+            // 6. Page & Note Links
+            ForEach(payload.links) { link in
+                let anchorRect = link.displayRect(in: payload)
+                let badgeX = min(max(anchorRect.minX + 13, 13), max(13, pageSize.width - 13))
+                let badgeY = min(max(anchorRect.minY + 13, 13), max(13, pageSize.height - 13))
+                Image(systemName: "link")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(Color(hex: "#3B6EF6")))
+                    .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.2))
+                    .shadow(color: .black.opacity(0.20), radius: 2, x: 0, y: 1)
+                    .contentShape(Circle())
+                    .onTapGesture {
+                        LinkController.shared.navigate(noteID: link.targetNoteID, pageID: link.targetPageID)
+                    }
+                    .accessibilityLabel("Open link: \(link.label)")
+                    .position(x: badgeX, y: badgeY)
+            }
         }
         .frame(width: pageSize.width, height: pageSize.height, alignment: .topLeading)
         .allowsHitTesting(toolMode != .draw)
@@ -253,6 +283,7 @@ private struct DraggableOverlayFrame<Content: View>: View {
     let onDelete: () -> Void
     var extraActionIcon: String?
     var onExtraAction: (() -> Void)?
+    var onRequestLink: (() -> Void)?
     @ViewBuilder let content: () -> Content
 
     @State private var dragBase: CodableRect?
@@ -294,6 +325,16 @@ private struct DraggableOverlayFrame<Content: View>: View {
                 VStack {
                     HStack(spacing: 6) {
                         Spacer()
+                        if let onRequestLink {
+                            Button(action: onRequestLink) {
+                                Image(systemName: "link")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.white)
+                                    .padding(6)
+                                    .background(Color.accentColor, in: Circle())
+                            }
+                            .accessibilityLabel("Link This Text Box")
+                        }
                         if let icon = extraActionIcon, let action = onExtraAction {
                             Button(action: action) {
                                 Image(systemName: icon)

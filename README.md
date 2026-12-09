@@ -29,6 +29,12 @@ A native SwiftUI + UIKit note-taking, PDF annotation, whiteboard, and document-m
 - **Flattened PDF Export:** Composite templates/PDFs, ink, text boxes, checklists, sticky notes, images, signatures, stickers, and tape into a standard shareable PDF.
 - **Office Document Import:** Offline `.docx`, `.pptx`, `.xlsx`, `.rtf`, `.html`, and `.txt` conversion to annotatable PDFs via `WKWebView.createPDF`.
 
+### 4. Page & Note Links
+- **Link a Selection:** Select ink with the Lasso tool and tap the link button, or select a text box and tap its link button. Choose a note and a page.
+- **Link Badges:** Linked areas show a small link badge on the page. Tap the badge in Text, Tape, or Form / Read mode to open the linked page.
+- **Backlinks Panel:** The link button in the top-right panel lists the links from the current note, and the backlinks other notes make to it.
+- **Safe Cleanup:** Deleting a page or a note also removes the links that point to it. Links are saved with the note, the `.notestudio` package, and the library backup.
+
 ### 7 & 8. Organization & Local Backup
 - **Library Hierarchy:** Dividers, color/icon Subjects, Tags, Favorites, Recents, and Trash.
 - **Local Backup & Files Integration:** Full library `.zip` export/restore, `.notestudio` package export/import, and iPad Files app access (`UIFileSharingEnabled`).

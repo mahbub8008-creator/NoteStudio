@@ -5,6 +5,7 @@ import UIKit
 
 final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
     let pageID: UUID
+    var noteID: UUID?
     let templateView = PaperTemplateUIView()
     let canvasView = PKCanvasView()
     let laserView = LaserPointerOverlayView()
@@ -782,10 +783,24 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             )
         }
 
+        boxLassoView.onCreateLink = { [weak self] rect in
+            guard let self else { return }
+            self.requestPageLink(for: rect)
+        }
+
         boxLassoView.onClearSelection = { [weak self] in
             self?.selectedInkIndices.removeAll()
             self?.selectedHighlightIndices.removeAll()
         }
+    }
+
+    private func requestPageLink(for rect: CGRect) {
+        guard let noteID, rect.width > 1, rect.height > 1 else { return }
+        LinkController.shared.requestLink(
+            noteID: noteID,
+            pageID: pageID,
+            rect: CodableRect(rect)
+        )
     }
 
     private func currentSelectionBounds() -> CGRect? {

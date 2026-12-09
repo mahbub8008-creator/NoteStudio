@@ -137,6 +137,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
 
         let container = UIView(frame: CGRect(origin: .zero, size: canvasSize))
         let pageView = SinglePageCanvasUIView(pageID: pageID)
+        pageView.noteID = noteID
         pageView.frame = container.bounds
         pageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         pageView.applyTemplate(template, theme: theme)
@@ -266,6 +267,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
     private func makeOverlayView() -> OverlayCanvasLayer {
         OverlayCanvasLayer(
             noteID: noteID,
+            pageID: pageID,
             pageSize: canvasSize,
             payload: $payload,
             toolMode: toolMode,

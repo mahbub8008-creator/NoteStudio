@@ -1494,6 +1494,7 @@ final class PDFPageOverlayContainer: UIView {
         onPayloadChange: @escaping (PageOverlaysPayload) -> Void
     ) {
         self.toolMode = toolMode
+        self.canvasContainer.noteID = noteID
         self.overlayFrames = collectFrames(from: payload)
 
         // Lazily instantiate SwiftUI OverlayCanvasLayer only when overlays exist or non-draw mode needs it.
@@ -1527,6 +1528,7 @@ final class PDFPageOverlayContainer: UIView {
 
         let rootView = OverlayCanvasLayer(
             noteID: noteID,
+            pageID: pageID,
             pageSize: pageSize,
             payload: binding,
             toolMode: toolMode,
@@ -1575,6 +1577,7 @@ final class PDFPageOverlayContainer: UIView {
         rects.append(contentsOf: payload.stickyNotes.map { $0.frame.cgRect })
         rects.append(contentsOf: payload.textBoxes.map { $0.frame.cgRect })
         rects.append(contentsOf: payload.tapeStrips.map { $0.frame.cgRect })
+        rects.append(contentsOf: payload.links.map { $0.displayRect(in: payload) })
         return rects
     }
 }
