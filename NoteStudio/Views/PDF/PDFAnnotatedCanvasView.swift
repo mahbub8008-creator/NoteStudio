@@ -6,6 +6,7 @@ import UIKit
 struct PDFAnnotatedCanvasView: UIViewRepresentable {
     let note: NoteDocument
     let session: EditorSessionController
+    let bridge: PaneBridge
     @Environment(AppSettings.self) private var settings
 
     let toolMode: EditorToolMode
@@ -60,6 +61,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         PalmRejectionGestureRecognizer.installIfNeeded(on: pdfView)
         context.coordinator.observePDFViewBoundsIfNeeded(pdfView)
         context.coordinator.attachScrollLockIfNeeded(to: pdfView)
+        context.coordinator.bindSearchBridge()
 
         loadDocumentAsync(into: pdfView, coordinator: context.coordinator)
 
@@ -107,6 +109,13 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         if context.coordinator.lastReloadToken != documentReloadToken {
             context.coordinator.saveCurrentViewportState()
             context.coordinator.lastReloadToken = documentReloadToken
+            let activeQuery = context.coordinator.activeSearchQuery.isEmpty
+                ? context.coordinator.pendingSearchQuery
+                : context.coordinator.activeSearchQuery
+            context.coordinator.clearSearch()
+            if let activeQuery, !activeQuery.isEmpty {
+                context.coordinator.pendingSearchQuery = activeQuery
+            }
             for (_, container) in context.coordinator.overlayContainers {
                 session.unregisterCanvas(container.canvasContainer.canvasView, singlePageView: container.canvasContainer)
             }
@@ -131,6 +140,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
+        coordinator.teardownSearch(in: uiView)
         coordinator.viewportSaveWorkItem?.cancel()
         coordinator.viewportSaveWorkItem = nil
         coordinator.saveCurrentViewportState()
@@ -184,6 +194,10 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                     } else {
                         coordinator.isApplyingInitialPage = false
                         coordinator.attachScrollLockIfNeeded(to: pdfView)
+                    }
+
+                    if let queuedSearch = coordinator.pendingSearchQuery, !queuedSearch.isEmpty {
+                        coordinator.executeSearch(for: queuedSearch)
                     }
                 }
             }
@@ -342,7 +356,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
     }
 
     // NOTE: Coordinator intentionally omits @MainActor class annotation for Objective-C protocol witness compatibility.
-    final class Coordinator: NSObject, PDFPageOverlayViewProvider, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, PDFPageOverlayViewProvider, UIGestureRecognizerDelegate, PDFDocumentDelegate {
         var parent: PDFAnnotatedCanvasView
         weak var pdfView: PDFView?
         weak var loadingIndicator: UIActivityIndicatorView?
@@ -364,6 +378,15 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         var formSaveWorkItem: DispatchWorkItem?
         var viewportSaveWorkItem: DispatchWorkItem?
         var overlayContainers: [UUID: PDFPageOverlayContainer] = [:]
+
+        var searchDebounceWorkItem: DispatchWorkItem?
+        var activeSearchQuery: String = ""
+        var pendingSearchQuery: String?
+        var matchedSelections: [PDFSelection] = []
+        var matchedItems: [PDFSearchMatch] = []
+        var activeMatchIndex: Int?
+        var isCancellingFind = false
+        var isSearchCapped = false
 
         private var lastConfiguredToolMode: EditorToolMode?
         private var lastConfiguredTapeColor: String?
@@ -1105,6 +1128,311 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
             }
         }
+
+        // MARK: - PDF Text Search
+
+        @MainActor
+        func bindSearchBridge() {
+            let bridge = parent.bridge
+            bridge.pdfSearchOwner = self
+            bridge.pdfSearchQuery = ""
+            bridge.pdfSearchMatches = []
+            bridge.activePDFSearchIndex = nil
+            bridge.isSearchingPDF = false
+            bridge.pdfSearchResultCapped = false
+            bridge.runPDFSearchAction = { [weak self] query in
+                self?.scheduleSearch(query: query)
+            }
+            bridge.stepPDFSearchAction = { [weak self] delta in
+                self?.stepSearchMatch(by: delta)
+            }
+            bridge.selectPDFSearchMatchAction = { [weak self] index in
+                self?.selectSearchMatch(at: index)
+            }
+            bridge.clearPDFSearchAction = { [weak self] in
+                self?.clearSearch()
+            }
+        }
+
+        @MainActor
+        func teardownSearch(in pdfView: PDFView) {
+            searchDebounceWorkItem?.cancel()
+            searchDebounceWorkItem = nil
+            pendingSearchQuery = nil
+            activeSearchQuery = ""
+            if let doc = pdfView.document {
+                isCancellingFind = true
+                doc.cancelFindString()
+                isCancellingFind = false
+                if doc.delegate === self {
+                    doc.delegate = nil
+                }
+            }
+            matchedSelections.removeAll()
+            matchedItems.removeAll()
+            activeMatchIndex = nil
+            isSearchCapped = false
+            pdfView.highlightedSelections = nil
+
+            let bridge = parent.bridge
+            if bridge.pdfSearchOwner === self {
+                bridge.pdfSearchOwner = nil
+                bridge.pdfSearchQuery = ""
+                bridge.pdfSearchMatches = []
+                bridge.activePDFSearchIndex = nil
+                bridge.isSearchingPDF = false
+                bridge.pdfSearchResultCapped = false
+                bridge.runPDFSearchAction = nil
+                bridge.stepPDFSearchAction = nil
+                bridge.selectPDFSearchMatchAction = nil
+                bridge.clearPDFSearchAction = nil
+            }
+        }
+
+        @MainActor
+        func scheduleSearch(query: String) {
+            searchDebounceWorkItem?.cancel()
+            searchDebounceWorkItem = nil
+
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                clearSearch()
+                return
+            }
+
+            if trimmed == activeSearchQuery && parent.bridge.isSearchingPDF {
+                return
+            }
+
+            parent.bridge.isSearchingPDF = true
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.executeSearch(for: trimmed)
+                }
+            }
+            searchDebounceWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+        }
+
+        @MainActor
+        func executeSearch(for query: String) {
+            guard let pdfView else { return }
+            guard let doc = pdfView.document else {
+                pendingSearchQuery = query
+                parent.bridge.isSearchingPDF = true
+                return
+            }
+
+            pendingSearchQuery = nil
+            isCancellingFind = true
+            doc.cancelFindString()
+            isCancellingFind = false
+
+            activeSearchQuery = query
+            matchedSelections.removeAll(keepingCapacity: true)
+            matchedItems.removeAll(keepingCapacity: true)
+            activeMatchIndex = nil
+            isSearchCapped = false
+            pdfView.highlightedSelections = nil
+            parent.bridge.pdfSearchMatches = []
+            parent.bridge.activePDFSearchIndex = nil
+            parent.bridge.pdfSearchResultCapped = false
+            parent.bridge.isSearchingPDF = true
+
+            doc.delegate = self
+            doc.beginFindString(query, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        }
+
+        @MainActor
+        func clearSearch() {
+            searchDebounceWorkItem?.cancel()
+            searchDebounceWorkItem = nil
+            pendingSearchQuery = nil
+            activeSearchQuery = ""
+            if let doc = pdfView?.document {
+                isCancellingFind = true
+                doc.cancelFindString()
+                isCancellingFind = false
+            }
+            matchedSelections.removeAll()
+            matchedItems.removeAll()
+            activeMatchIndex = nil
+            isSearchCapped = false
+            pdfView?.highlightedSelections = nil
+
+            let bridge = parent.bridge
+            if bridge.pdfSearchOwner === self {
+                bridge.pdfSearchMatches = []
+                bridge.activePDFSearchIndex = nil
+                bridge.isSearchingPDF = false
+                bridge.pdfSearchResultCapped = false
+            }
+        }
+
+        @MainActor
+        func stepSearchMatch(by delta: Int) {
+            guard let next = PDFSearchEngine.steppedMatchIndex(
+                current: activeMatchIndex,
+                delta: delta,
+                count: matchedSelections.count
+            ) else { return }
+            selectSearchMatch(at: next)
+        }
+
+        @MainActor
+        func selectSearchMatch(at index: Int) {
+            guard let pdfView,
+                  matchedSelections.indices.contains(index),
+                  matchedItems.indices.contains(index) else { return }
+
+            if let prev = activeMatchIndex, matchedSelections.indices.contains(prev) {
+                matchedSelections[prev].color = PDFSearchEngine.passiveHighlightColor
+            }
+            activeMatchIndex = index
+            let selection = matchedSelections[index]
+            selection.color = PDFSearchEngine.activeHighlightColor
+            pdfView.highlightedSelections = matchedSelections
+            parent.bridge.activePDFSearchIndex = index
+
+            cancelInitialViewportRestore()
+
+            let targetPageIndex = matchedItems[index].pageIndex
+            lastNavigatedPageIndex = targetPageIndex
+            if parent.currentPageIndex != targetPageIndex {
+                parent.currentPageIndex = targetPageIndex
+            }
+
+            pdfView.go(to: selection)
+            centerSelectionInViewportIfPossible(selection, in: pdfView)
+            enforceHorizontalLockIfNeeded()
+            scheduleViewportStateSave()
+        }
+
+        @MainActor
+        private func centerSelectionInViewportIfPossible(_ selection: PDFSelection, in pdfView: PDFView) {
+            guard let page = selection.pages.first else { return }
+            let boundsOnPage = selection.bounds(for: page)
+            guard !boundsOnPage.isNull, !boundsOnPage.isEmpty,
+                  boundsOnPage.midX.isFinite, boundsOnPage.midY.isFinite,
+                  let scrollView = observedScrollView ?? PDFAnnotatedCanvasView.enclosingScrollView(in: pdfView) else {
+                return
+            }
+            pdfView.layoutIfNeeded()
+            scrollView.layoutIfNeeded()
+            let visibleBounds = pdfView.bounds.inset(by: pdfView.safeAreaInsets)
+            let centerRect = (visibleBounds.width > 1 && visibleBounds.height > 1) ? visibleBounds : pdfView.bounds
+            let anchorInView = pdfView.convert(CGPoint(x: boundsOnPage.midX, y: boundsOnPage.midY), from: page)
+            if let targetOffset = PDFAnnotatedCanvasView.viewportContentOffset(
+                currentOffset: scrollView.contentOffset,
+                anchorInView: anchorInView,
+                visibleBounds: centerRect,
+                contentSize: scrollView.contentSize,
+                boundsSize: scrollView.bounds.size,
+                adjustedContentInset: scrollView.adjustedContentInset
+            ) {
+                isLockingHorizontalOffset = true
+                scrollView.setContentOffset(targetOffset, animated: false)
+                isLockingHorizontalOffset = false
+            }
+        }
+
+        @MainActor
+        private func finishSearch(in pdfView: PDFView) {
+            guard parent.bridge.isSearchingPDF else { return }
+            parent.bridge.isSearchingPDF = false
+            parent.bridge.pdfSearchResultCapped = isSearchCapped
+            parent.bridge.pdfSearchMatches = matchedItems
+
+            guard !matchedSelections.isEmpty else {
+                activeMatchIndex = nil
+                parent.bridge.activePDFSearchIndex = nil
+                pdfView.highlightedSelections = nil
+                return
+            }
+
+            let initialIndex = PDFSearchEngine.initialMatchIndex(
+                pageIndices: matchedItems.map(\.pageIndex),
+                currentPageIndex: parent.currentPageIndex
+            ) ?? 0
+            selectSearchMatch(at: initialIndex)
+        }
+
+        @MainActor
+        private func handleMatchedSelection(_ selection: PDFSelection) {
+            guard parent.bridge.isSearchingPDF,
+                  !isCancellingFind,
+                  !activeSearchQuery.isEmpty,
+                  let pdfView,
+                  let doc = pdfView.document,
+                  let page = selection.pages.first,
+                  page.document === doc else { return }
+
+            if matchedSelections.count >= PDFSearchEngine.maxMatches {
+                isSearchCapped = true
+                isCancellingFind = true
+                doc.cancelFindString()
+                isCancellingFind = false
+                finishSearch(in: pdfView)
+                return
+            }
+
+            let pageIndex = doc.index(for: page)
+            guard pageIndex != NSNotFound else { return }
+
+            selection.color = PDFSearchEngine.passiveHighlightColor
+            let matchID = matchedSelections.count
+            let rawLabel = page.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let pageLabel = rawLabel.isEmpty ? "\(pageIndex + 1)" : rawLabel
+            let snippet = PDFSearchEngine.snippet(for: selection)
+
+            matchedSelections.append(selection)
+            matchedItems.append(
+                PDFSearchMatch(
+                    id: matchID,
+                    pageIndex: pageIndex,
+                    pageLabel: pageLabel,
+                    snippet: snippet
+                )
+            )
+        }
+
+        @MainActor
+        private func handleDidEndDocumentFind(_ document: PDFDocument?) {
+            guard !isCancellingFind,
+                  let pdfView,
+                  document === pdfView.document else { return }
+            finishSearch(in: pdfView)
+        }
+
+        func didMatchString(_ instance: PDFSelection) {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    handleMatchedSelection(instance)
+                }
+            } else {
+                let box = PDFSelectionTransferBox(instance)
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.handleMatchedSelection(box.selection)
+                    }
+                }
+            }
+        }
+
+        func documentDidEndDocumentFind(_ notification: Notification) {
+            let docBox = PDFDocTransferBox(notification.object as? PDFDocument)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    handleDidEndDocumentFind(docBox.document)
+                }
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.handleDidEndDocumentFind(docBox.document)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1112,6 +1440,13 @@ private final class PDFDocTransferBox: @unchecked Sendable {
     let document: PDFDocument?
     init(_ document: PDFDocument?) {
         self.document = document
+    }
+}
+
+private final class PDFSelectionTransferBox: @unchecked Sendable {
+    let selection: PDFSelection
+    init(_ selection: PDFSelection) {
+        self.selection = selection
     }
 }
 

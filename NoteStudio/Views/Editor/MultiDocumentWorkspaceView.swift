@@ -214,6 +214,13 @@ final class PaneBridge {
     var zoomScale: CGFloat = 1.0
     var bookmarks: [PageBookmark] = []
 
+    var pdfSearchQuery: String = ""
+    var pdfSearchMatches: [PDFSearchMatch] = []
+    var activePDFSearchIndex: Int? = nil
+    var isSearchingPDF: Bool = false
+    var pdfSearchResultCapped: Bool = false
+    @ObservationIgnored weak var pdfSearchOwner: AnyObject?
+
     var insertTextBoxAction: (() -> Void)?
     var insertStickyNoteAction: (() -> Void)?
     var insertImageAction: ((Data, Bool) -> Void)?
@@ -223,6 +230,10 @@ final class PaneBridge {
     var exportPDFAction: ((Bool) -> Void)?
     var exportPackageAction: (() -> Void)?
     var refreshBookmarksAction: (() -> Void)?
+    var runPDFSearchAction: ((String) -> Void)?
+    var stepPDFSearchAction: ((Int) -> Void)?
+    var selectPDFSearchMatchAction: ((Int) -> Void)?
+    var clearPDFSearchAction: (() -> Void)?
 }
 
 struct MultiDocumentWorkspaceView: View {
@@ -240,6 +251,7 @@ struct MultiDocumentWorkspaceView: View {
     @State private var secondaryBridge = PaneBridge()
 
     @State private var showPageManager = false
+    @State private var showPDFSearch = false
     @State private var shareItem: ShareURLItem?
     @State private var alertMessage: String?
     @State private var splitDragStartRatio: CGFloat?
@@ -288,10 +300,27 @@ struct MultiDocumentWorkspaceView: View {
                         }
                     }
 
-                FloatingToolbarContainer(session: session, topInset: topRowInset) { snapped in
+                FloatingToolbarContainer(
+                    session: session,
+                    topInset: topRowInset,
+                    topHorizontalClearance: (focusedNote?.kind == .pdf) ? 284 : 208
+                ) { snapped in
                     if !snapped {
                         alertMessage = "Draw a highlight stroke or a line, circle, triangle, or rectangle first, then tap Snap Shape (or hold Apple Pencil briefly at the end of a stroke)."
                     }
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if showPDFSearch, let note = focusedNote, note.kind == .pdf {
+                    PDFSearchPanel(
+                        bridge: focusedBridge,
+                        onClose: { closePDFSearch() }
+                    )
+                    .id("pdf-search-\(note.id.uuidString)-\(workspace.focusedPane.rawValue)")
+                    .frame(maxWidth: 340)
+                    .padding(.horizontal, 12)
+                    .padding(.top, topRowInset + 50)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
             .coordinateSpace(name: "floatingWorkspace")
@@ -319,6 +348,11 @@ struct MultiDocumentWorkspaceView: View {
         }
         .onAppear {
             sanitizeOpenTabs()
+        }
+        .onChange(of: focusedNote?.id) { _, _ in
+            if showPDFSearch && focusedNote?.kind != .pdf {
+                closePDFSearch()
+            }
         }
     }
 
@@ -454,6 +488,22 @@ struct MultiDocumentWorkspaceView: View {
     private var rightFloatingPanel: some View {
         floatingPanelChrome {
             HStack(spacing: 4) {
+                if let note = focusedNote, note.kind == .pdf {
+                    Button {
+                        togglePDFSearch()
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(showPDFSearch ? StudioTheme.accent : StudioTheme.textPrimary)
+                            .frame(width: 32, height: 30)
+                            .background(showPDFSearch ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("f", modifiers: .command)
+                    .accessibilityLabel("Search PDF")
+                }
+
                 if let note = focusedNote, note.kind != .whiteboard {
                     let bridge = focusedBridge
                     Button {
@@ -689,6 +739,26 @@ struct MultiDocumentWorkspaceView: View {
 
     // MARK: - Helpers
 
+    private func togglePDFSearch() {
+        if showPDFSearch {
+            closePDFSearch()
+        } else if focusedNote?.kind == .pdf {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                showPDFSearch = true
+            }
+        }
+    }
+
+    private func closePDFSearch() {
+        primaryBridge.pdfSearchQuery = ""
+        primaryBridge.clearPDFSearchAction?()
+        secondaryBridge.pdfSearchQuery = ""
+        secondaryBridge.clearPDFSearchAction?()
+        withAnimation(.easeInOut(duration: 0.16)) {
+            showPDFSearch = false
+        }
+    }
+
     private func sanitizeOpenTabs() {
         let validIDs = Set(activeNotes.map(\.id))
         let countBefore = workspace.openNoteIDs.count
@@ -794,6 +864,7 @@ struct DocumentPaneView: View {
                     PDFAnnotatedCanvasView(
                         note: note,
                         session: session,
+                        bridge: bridge,
                         toolMode: session.toolMode,
                         tapeColorHex: session.tapeColorHex,
                         tapePattern: session.tapePattern,
@@ -890,6 +961,18 @@ struct DocumentPaneView: View {
         bridge.exportPackageAction = { exportNotePackage() }
         bridge.refreshBookmarksAction = { [weak bridge] in
             bridge?.bookmarks = NoteFileStore.shared.loadBookmarks(for: note.id)
+        }
+        if note.kind != .pdf {
+            bridge.pdfSearchOwner = nil
+            bridge.pdfSearchQuery = ""
+            bridge.pdfSearchMatches = []
+            bridge.activePDFSearchIndex = nil
+            bridge.isSearchingPDF = false
+            bridge.pdfSearchResultCapped = false
+            bridge.runPDFSearchAction = nil
+            bridge.stepPDFSearchAction = nil
+            bridge.selectPDFSearchMatchAction = nil
+            bridge.clearPDFSearchAction = nil
         }
     }
 

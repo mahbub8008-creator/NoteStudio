@@ -104,6 +104,7 @@ struct FloatingToolbarContainer: View {
     @Environment(AppSettings.self) private var settings
 
     var topInset: CGFloat = 6
+    var topHorizontalClearance: CGFloat = 208
     let onSnapFeedback: (Bool) -> Void
 
     @State private var toolbarSize: CGSize = CGSize(width: 396, height: 42)
@@ -146,7 +147,7 @@ struct FloatingToolbarContainer: View {
             let activeDockPosition: ToolbarDockPosition = isDragging ? .floating : settings.toolbarDockPosition
             let activeIsVertical = activeDockPosition.isVertical
             let maxToolbarWidth: CGFloat = (activeDockPosition == .top)
-                ? max(180, containerSize.width - 208)
+                ? max(180, containerSize.width - topHorizontalClearance)
                 : max(220, containerSize.width - edgeInset * 2)
 
             ZStack(alignment: .topLeading) {

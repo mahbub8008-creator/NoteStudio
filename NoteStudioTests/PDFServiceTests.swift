@@ -492,4 +492,64 @@ final class PDFServiceTests: XCTestCase {
             )
         )
     }
+
+    @MainActor
+    func testPDFSearchEngineHelpersAndRealPDFSelection() throws {
+        // 1. Initial match resolution picks first match on/after current page, else wraps to 0
+        XCTAssertNil(PDFSearchEngine.initialMatchIndex(pageIndices: [], currentPageIndex: 0))
+        XCTAssertEqual(PDFSearchEngine.initialMatchIndex(pageIndices: [1, 4, 4, 9], currentPageIndex: 0), 0)
+        XCTAssertEqual(PDFSearchEngine.initialMatchIndex(pageIndices: [1, 4, 4, 9], currentPageIndex: 4), 1)
+        XCTAssertEqual(PDFSearchEngine.initialMatchIndex(pageIndices: [1, 4, 4, 9], currentPageIndex: 5), 3)
+        XCTAssertEqual(PDFSearchEngine.initialMatchIndex(pageIndices: [1, 4, 4, 9], currentPageIndex: 12), 0)
+
+        // 2. Stepping wraps cleanly forward and backward
+        XCTAssertNil(PDFSearchEngine.steppedMatchIndex(current: nil, delta: 1, count: 0))
+        XCTAssertEqual(PDFSearchEngine.steppedMatchIndex(current: nil, delta: 1, count: 5), 0)
+        XCTAssertEqual(PDFSearchEngine.steppedMatchIndex(current: nil, delta: -1, count: 5), 4)
+        XCTAssertEqual(PDFSearchEngine.steppedMatchIndex(current: 4, delta: 1, count: 5), 0)
+        XCTAssertEqual(PDFSearchEngine.steppedMatchIndex(current: 0, delta: -1, count: 5), 4)
+        XCTAssertEqual(PDFSearchEngine.steppedMatchIndex(current: 2, delta: -1, count: 5), 1)
+
+        // 3. Snippet normalization collapses whitespace and truncates cleanly
+        XCTAssertEqual(
+            PDFSearchEngine.normalizedSnippet(from: "  Line one\n\t  line   two \r\n line three  "),
+            "Line one line two line three"
+        )
+        let truncated = PDFSearchEngine.normalizedSnippet(from: String(repeating: "a", count: 50), maxLength: 20)
+        XCTAssertEqual(truncated.count, 20)
+        XCTAssertTrue(truncated.hasSuffix("…"))
+
+        // 4. Highlighted snippet preserves text and handles repeated/case-insensitive matches
+        let highlighted = PDFSearchEngine.highlightedSnippet("Cell energy and CELL cycle", query: "cell")
+        XCTAssertEqual(String(highlighted.characters), "Cell energy and CELL cycle")
+        let emptyHighlight = PDFSearchEngine.highlightedSnippet("Plain text", query: "   ")
+        XCTAssertEqual(String(emptyHighlight.characters), "Plain text")
+
+        // 5. Real multi-page PDF text search + contextual snippet extraction
+        let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+        let pdfData = renderer.pdfData { ctx in
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 16),
+                .foregroundColor: UIColor.black
+            ]
+            ctx.beginPage(withBounds: pageRect, pageInfo: [:])
+            NSString(string: "Chapter 1: Introduction to cellular biology.").draw(
+                in: CGRect(x: 40, y: 60, width: 520, height: 100),
+                withAttributes: attrs
+            )
+            ctx.beginPage(withBounds: pageRect, pageInfo: [:])
+            NSString(string: "The mitochondria generate ATP during respiration.").draw(
+                in: CGRect(x: 40, y: 60, width: 520, height: 100),
+                withAttributes: attrs
+            )
+        }
+        let doc = try XCTUnwrap(PDFDocument(data: pdfData))
+        let selections = doc.findString("MITOCHONDRIA", withOptions: [.caseInsensitive, .diacriticInsensitive])
+        XCTAssertEqual(selections.count, 1)
+        let matchPage = try XCTUnwrap(selections[0].pages.first)
+        XCTAssertEqual(doc.index(for: matchPage), 1)
+        let snippet = PDFSearchEngine.snippet(for: selections[0])
+        XCTAssertTrue(snippet.lowercased().contains("mitochondria"))
+    }
 }
