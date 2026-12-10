@@ -22,11 +22,19 @@ struct SettingsView: View {
                             Label(t.displayName, systemImage: t.iconName).tag(t)
                         }
                     }
+                    Picker("Page Size", selection: $bindableSettings.defaultPaperSize) {
+                        ForEach(PaperSize.allCases) { size in
+                            Text(size.displayName).tag(size)
+                        }
+                    }
                     Picker("Theme", selection: $bindableSettings.defaultTheme) {
                         ForEach(PaperTheme.allCases) { th in
                             Text(th.displayName).tag(th)
                         }
                     }
+                    Text("New notebooks use this page size. Existing notes keep their own size.")
+                        .font(.caption)
+                        .foregroundStyle(StudioTheme.textSecondary)
                 }
                 .listRowBackground(StudioTheme.surfaceElevated)
 

@@ -937,6 +937,7 @@ struct DocumentPaneView: View {
 
     @State private var currentPageIndex: Int
     @State private var zoomScale: CGFloat
+    @State private var needsInitialFitWidth: Bool
     @State private var overlaysByPage: [UUID: PageOverlaysPayload] = [:]
     @State private var documentReloadToken: Int = 0
 
@@ -958,8 +959,10 @@ struct DocumentPaneView: View {
         let savedState = NoteFileStore.shared.loadViewState(for: note.id)
         if note.kind == .blank, let savedZoom = savedState?.zoomScale, savedZoom.isFinite, savedZoom > 0 {
             self._zoomScale = State(initialValue: min(max(CGFloat(savedZoom), 0.5), 2.5))
+            self._needsInitialFitWidth = State(initialValue: false)
         } else {
             self._zoomScale = State(initialValue: 1.0)
+            self._needsInitialFitWidth = State(initialValue: note.kind == .blank)
         }
     }
 
@@ -990,7 +993,8 @@ struct DocumentPaneView: View {
                         zoomScale: $zoomScale,
                         onPersistPageOverlays: persistOverlays(for:),
                         onAddPage: addPageAtEnd,
-                        onPaneFocused: onFocused
+                        onPaneFocused: onFocused,
+                        fitWidthOnAppear: needsInitialFitWidth
                     )
                 case .whiteboard:
                     WhiteboardCanvasView(

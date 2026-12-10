@@ -112,6 +112,10 @@ final class AppSettings {
         didSet { defaults.set(defaultTheme.rawValue, forKey: Keys.defaultTheme) }
     }
 
+    var defaultPaperSize: PaperSize {
+        didSet { defaults.set(defaultPaperSize.rawValue, forKey: Keys.defaultPaperSize) }
+    }
+
     var pencilOnlyDrawing: Bool {
         didSet { defaults.set(pencilOnlyDrawing, forKey: Keys.pencilOnlyDrawing) }
     }
@@ -297,6 +301,7 @@ final class AppSettings {
     private enum Keys {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
+        static let defaultPaperSize = "settings.defaultPaperSize"
         static let pencilOnlyDrawing = "settings.pencilOnlyDrawing"
         static let palmRejectionSensitivity = "settings.palmRejectionSensitivity"
         static let autoShapeEnabled = "settings.autoShapeEnabled"
@@ -373,6 +378,9 @@ final class AppSettings {
 
         let themeRaw = defaults.string(forKey: Keys.defaultTheme) ?? PaperTheme.white.rawValue
         self.defaultTheme = PaperTheme(rawValue: themeRaw) ?? .white
+
+        let paperSizeRaw = defaults.string(forKey: Keys.defaultPaperSize) ?? PaperSize.letter.rawValue
+        self.defaultPaperSize = PaperSize(rawValue: paperSizeRaw) ?? .letter
 
         if defaults.object(forKey: Keys.pencilOnlyDrawing) == nil {
             self.pencilOnlyDrawing = true

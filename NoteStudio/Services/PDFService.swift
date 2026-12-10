@@ -348,7 +348,8 @@ enum PDFService {
         let pages = note.pages
         let pdfDoc: PDFDocument? = (note.kind == .pdf) ? PDFDocument(url: store.sourcePDFURL(for: note.id)) : nil
 
-        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: defaultPageSize))
+        let pageSize = note.paperSize.size
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: pageSize))
         let data = renderer.pdfData { ctx in
             for (idx, pageMeta) in pages.enumerated() {
                 autoreleasepool {
@@ -364,9 +365,9 @@ enum PDFService {
                         let sz = pdfPage.bounds(for: .mediaBox).size
                         baseRect = CGRect(origin: .zero, size: sz)
                     } else if pageMeta.rotation == 90 || pageMeta.rotation == 270 {
-                        baseRect = CGRect(x: 0, y: 0, width: defaultPageSize.height, height: defaultPageSize.width)
+                        baseRect = CGRect(x: 0, y: 0, width: pageSize.height, height: pageSize.width)
                     } else {
-                        baseRect = CGRect(origin: .zero, size: defaultPageSize)
+                        baseRect = CGRect(origin: .zero, size: pageSize)
                     }
 
                     ctx.beginPage(withBounds: baseRect, pageInfo: [:])
@@ -499,6 +500,7 @@ enum PDFService {
         let kind = note.kind
         let template = firstPage.templateOverride ?? note.template
         let theme = note.theme
+        let paperSize = note.paperSize
         let firstPageID = firstPage.id
         let storeBox = SendableBox(store)
 
@@ -508,6 +510,7 @@ enum PDFService {
                 kind: kind,
                 template: template,
                 theme: theme,
+                paperSize: paperSize,
                 firstPageID: firstPageID,
                 store: storeBox.value
             )
@@ -522,6 +525,7 @@ enum PDFService {
             kind: note.kind,
             template: firstPage.templateOverride ?? note.template,
             theme: note.theme,
+            paperSize: note.paperSize,
             firstPageID: firstPage.id,
             store: store
         )
@@ -546,10 +550,15 @@ enum PDFService {
         kind: NoteKind,
         template: PaperTemplate,
         theme: PaperTheme,
+        paperSize: PaperSize,
         firstPageID: UUID,
         store: NoteFileStore
     ) {
-        let thumbSize = CGSize(width: 240, height: 310)
+        let pageSize = paperSize.size
+        let thumbHeight: CGFloat = 310
+        let thumbSize = kind == .blank
+            ? CGSize(width: (thumbHeight * pageSize.width / pageSize.height).rounded(), height: thumbHeight)
+            : CGSize(width: 240, height: thumbHeight)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         let renderer = UIGraphicsImageRenderer(size: thumbSize, format: format)
@@ -571,7 +580,7 @@ enum PDFService {
                 )
             }
 
-            let sourceSize = kind == .whiteboard ? CGSize(width: 2000, height: 2000) : defaultPageSize
+            let sourceSize = kind == .whiteboard ? CGSize(width: 2000, height: 2000) : pageSize
             let highlights = store.loadHighlights(noteID: noteID, pageID: firstPageID)
             if !highlights.isEmpty {
                 cg.saveGState()

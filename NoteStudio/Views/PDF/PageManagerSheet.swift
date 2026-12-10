@@ -1121,7 +1121,7 @@ private struct PageThumbnailView: View {
                 let drawing = NoteFileStore.shared.loadDrawing(noteID: note.id, pageID: pageMeta.id)
                 if !drawing.strokes.isEmpty {
                     let inkImg = drawing.image(
-                        from: CGRect(origin: .zero, size: PDFService.defaultPageSize),
+                        from: CGRect(origin: .zero, size: note.paperSize.size),
                         scale: targetSize.width > 300 ? 1.0 : 0.5
                     )
                     Image(uiImage: inkImg)

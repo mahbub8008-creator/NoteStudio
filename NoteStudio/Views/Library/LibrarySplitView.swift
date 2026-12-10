@@ -219,10 +219,22 @@ struct LibrarySplitView: View {
                     }
 
                     Menu {
-                        Button {
-                            createBlankNote()
+                        Menu {
+                            Picker("Page Size", selection: $bindableSettings.defaultPaperSize) {
+                                ForEach(PaperSize.allCases) { size in
+                                    Text(size.displayName).tag(size)
+                                }
+                            }
+                            Divider()
+                            ForEach(PaperTemplate.quickNoteTemplates) { template in
+                                Button {
+                                    createQuickNote(template: template)
+                                } label: {
+                                    Label("\(template.quickNoteTitle) Note", systemImage: template.iconName)
+                                }
+                            }
                         } label: {
-                            Label("Quick Notebook", systemImage: "note.text.badge.plus")
+                            Label("Quick Note (\(settings.defaultPaperSize.displayName))", systemImage: "note.text.badge.plus")
                         }
                         Button {
                             createWhiteboardNote()
@@ -263,7 +275,7 @@ struct LibrarySplitView: View {
             .statusBarHidden(settings.hideStatusBar)
         }
         .sheet(isPresented: $showNewNoteSheet) {
-            CustomNewNoteSheet(defaultTemplate: settings.defaultTemplate, defaultTheme: settings.defaultTheme, subject: currentSubject) { created in
+            CustomNewNoteSheet(defaultTemplate: settings.defaultTemplate, defaultTheme: settings.defaultTheme, defaultPaperSize: settings.defaultPaperSize, subject: currentSubject) { created in
                 openNote(created)
             }
         }
@@ -347,11 +359,16 @@ struct LibrarySplitView: View {
     }
 
     private func createBlankNote() {
+        createQuickNote(template: settings.defaultTemplate)
+    }
+
+    private func createQuickNote(template: PaperTemplate) {
         let note = NoteDocument(
-            title: "Note \(Date().formatted(date: .abbreviated, time: .shortened))",
+            title: "\(template.quickNoteTitle) Note \(Date().formatted(date: .abbreviated, time: .shortened))",
             kind: .blank,
-            template: settings.defaultTemplate,
+            template: template,
             theme: settings.defaultTheme,
+            paperSize: settings.defaultPaperSize,
             subject: currentSubject
         )
         modelContext.insert(note)
@@ -367,6 +384,7 @@ struct LibrarySplitView: View {
             kind: .whiteboard,
             template: .dotted,
             theme: settings.defaultTheme,
+            paperSize: settings.defaultPaperSize,
             subject: currentSubject
         )
         modelContext.insert(note)
@@ -382,6 +400,7 @@ struct LibrarySplitView: View {
             kind: note.kind,
             template: note.template,
             theme: note.theme,
+            paperSize: note.paperSize,
             pages: note.pages,
             isFavorite: note.isFavorite,
             cachedPlainText: note.cachedPlainText,
@@ -513,12 +532,20 @@ private struct CustomNewNoteSheet: View {
     @State private var kind: NoteKind = .blank
     @State private var template: PaperTemplate
     @State private var theme: PaperTheme
+    @State private var paperSize: PaperSize
     let subject: SubjectFolder?
     let onCreate: (NoteDocument) -> Void
 
-    init(defaultTemplate: PaperTemplate, defaultTheme: PaperTheme, subject: SubjectFolder?, onCreate: @escaping (NoteDocument) -> Void) {
+    init(
+        defaultTemplate: PaperTemplate,
+        defaultTheme: PaperTheme,
+        defaultPaperSize: PaperSize,
+        subject: SubjectFolder?,
+        onCreate: @escaping (NoteDocument) -> Void
+    ) {
         _template = State(initialValue: defaultTemplate)
         _theme = State(initialValue: defaultTheme)
+        _paperSize = State(initialValue: defaultPaperSize)
         self.subject = subject
         self.onCreate = onCreate
     }
@@ -534,6 +561,11 @@ private struct CustomNewNoteSheet: View {
                 Picker("Paper Template", selection: $template) {
                     ForEach(PaperTemplate.allCases) { t in
                         Text(t.displayName).tag(t)
+                    }
+                }
+                Picker("Page Size", selection: $paperSize) {
+                    ForEach(PaperSize.allCases) { size in
+                        Text(size.displayName).tag(size)
                     }
                 }
                 Picker("Paper Theme", selection: $theme) {
@@ -555,6 +587,7 @@ private struct CustomNewNoteSheet: View {
                             kind: kind,
                             template: template,
                             theme: theme,
+                            paperSize: paperSize,
                             subject: subject
                         )
                         modelContext.insert(note)

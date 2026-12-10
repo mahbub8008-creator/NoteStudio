@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import SwiftData
 
@@ -81,6 +82,7 @@ final class NoteDocument {
     var noteKindRaw: String
     var templateRaw: String
     var themeRaw: String
+    var paperSizeRaw: String = PaperSize.letter.rawValue
     var pagesJSON: String
     var isFavorite: Bool
     var isTrashed: Bool
@@ -102,6 +104,7 @@ final class NoteDocument {
         kind: NoteKind = .blank,
         template: PaperTemplate = .ruledNarrow,
         theme: PaperTheme = .white,
+        paperSize: PaperSize = .letter,
         pages: [PageMeta] = [PageMeta()],
         isFavorite: Bool = false,
         isTrashed: Bool = false,
@@ -117,6 +120,7 @@ final class NoteDocument {
         self.noteKindRaw = kind.rawValue
         self.templateRaw = template.rawValue
         self.themeRaw = theme.rawValue
+        self.paperSizeRaw = paperSize.rawValue
         self.pagesJSON = NoteDocument.encodePages(pages.isEmpty ? [PageMeta()] : pages)
         self.isFavorite = isFavorite
         self.isTrashed = isTrashed
@@ -141,6 +145,11 @@ final class NoteDocument {
     var theme: PaperTheme {
         get { PaperTheme(rawValue: themeRaw) ?? .white }
         set { themeRaw = newValue.rawValue }
+    }
+
+    var paperSize: PaperSize {
+        get { PaperSize(rawValue: paperSizeRaw) ?? .letter }
+        set { paperSizeRaw = newValue.rawValue }
     }
 
     var pages: [PageMeta] {

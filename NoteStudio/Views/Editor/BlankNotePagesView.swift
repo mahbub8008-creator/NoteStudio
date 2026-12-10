@@ -24,6 +24,7 @@ struct BlankNotePagesView: View {
     let onPersistPageOverlays: (UUID) -> Void
     let onAddPage: () -> Void
     var onPaneFocused: (() -> Void)? = nil
+    var fitWidthOnAppear: Bool = false
 
     @State private var suppressAutoScrollForPage: Int? = nil
     @State private var isRestoringInitialScroll = false
@@ -31,7 +32,7 @@ struct BlankNotePagesView: View {
 
     var body: some View {
         GeometryReader { viewportGeo in
-            let maxBaseWidth = note.pages.map { pageSize(for: $0).width }.max() ?? PDFService.defaultPageSize.width
+            let maxBaseWidth = note.pages.map { pageSize(for: $0).width }.max() ?? note.paperSize.size.width
             let allowHorizontalScroll = (maxBaseWidth * zoomScale + 64) > viewportGeo.size.width + 1.0
             ScrollViewReader { proxy in
                 ScrollView(allowHorizontalScroll ? [.horizontal, .vertical] : [.vertical]) {
@@ -113,8 +114,8 @@ struct BlankNotePagesView: View {
                         }
                         .padding(.bottom, 120)
                     }
-                    .padding(.horizontal, 32)
-                    .padding(.vertical, 24)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 20)
                     .frame(minWidth: viewportGeo.size.width)
                 }
                 .coordinateSpace(name: "blankPagesScroll")
@@ -137,6 +138,9 @@ struct BlankNotePagesView: View {
                 .onAppear {
                     guard !hasAppliedInitialScroll else { return }
                     hasAppliedInitialScroll = true
+                    if fitWidthOnAppear {
+                        fitPageToWindow(viewportWidth: viewportGeo.size.width)
+                    }
                     if currentPageIndex > 0, note.pages.indices.contains(currentPageIndex) {
                         let targetID = note.pages[currentPageIndex].id
                         isRestoringInitialScroll = true
@@ -166,18 +170,19 @@ struct BlankNotePagesView: View {
 
     private func fitPageToWindow(viewportWidth: CGFloat) {
         let activePage = note.pages.indices.contains(currentPageIndex) ? note.pages[currentPageIndex] : nil
-        let baseWidth = activePage.map { pageSize(for: $0).width } ?? PDFService.defaultPageSize.width
-        let target = max(0.5, min(2.5, max(200, viewportWidth - 64) / max(1, baseWidth)))
+        let baseWidth = activePage.map { pageSize(for: $0).width } ?? note.paperSize.size.width
+        let target = max(0.5, min(2.5, max(200, viewportWidth - 48) / max(1, baseWidth)))
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             zoomScale = target
         }
     }
 
     private func pageSize(for page: PageMeta) -> CGSize {
+        let base = note.paperSize.size
         if page.rotation == 90 || page.rotation == 270 {
-            return CGSize(width: PDFService.defaultPageSize.height, height: PDFService.defaultPageSize.width)
+            return CGSize(width: base.height, height: base.width)
         }
-        return PDFService.defaultPageSize
+        return base
     }
 
     private func bindingForPage(_ pageID: UUID) -> Binding<PageOverlaysPayload> {

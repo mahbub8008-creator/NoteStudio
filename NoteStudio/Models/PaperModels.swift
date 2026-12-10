@@ -60,6 +60,48 @@ enum PaperTemplate: String, Codable, CaseIterable, Identifiable {
         case .planner: return "calendar.day.timeline.left"
         }
     }
+
+    /// One-tap templates offered in the Quick Note menu.
+    static let quickNoteTemplates: [PaperTemplate] = [.ruledNarrow, .gridMedium, .dotted, .blank]
+
+    var quickNoteTitle: String {
+        switch self {
+        case .blank: return "Blank"
+        case .ruledNarrow, .ruledWide: return "Ruled"
+        case .gridSmall, .gridMedium: return "Grid"
+        case .dotted: return "Dotted"
+        case .cornell: return "Cornell"
+        case .planner: return "Planner"
+        }
+    }
+}
+
+enum PaperSize: String, Codable, CaseIterable, Identifiable, Sendable {
+    case a3
+    case a4
+    case a5
+    case letter
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .a3: return "A3"
+        case .a4: return "A4"
+        case .a5: return "A5"
+        case .letter: return "US Letter"
+        }
+    }
+
+    /// Page size in points (portrait).
+    var size: CGSize {
+        switch self {
+        case .a3: return CGSize(width: 842, height: 1191)
+        case .a4: return CGSize(width: 595, height: 842)
+        case .a5: return CGSize(width: 420, height: 595)
+        case .letter: return CGSize(width: 612, height: 792)
+        }
+    }
 }
 
 enum PaperTheme: String, Codable, CaseIterable, Identifiable {

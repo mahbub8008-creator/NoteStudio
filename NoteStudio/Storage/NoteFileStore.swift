@@ -31,6 +31,7 @@ struct BackupNoteDTO: Codable {
     let noteKindRaw: String
     let templateRaw: String
     let themeRaw: String
+    let paperSizeRaw: String?
     let pagesJSON: String
     let isFavorite: Bool
     let isTrashed: Bool
@@ -793,6 +794,7 @@ final class NoteFileStore {
             kind: NoteKind(rawValue: manifest.note.noteKindRaw) ?? .blank,
             template: PaperTemplate(rawValue: manifest.note.templateRaw) ?? .ruledNarrow,
             theme: PaperTheme(rawValue: manifest.note.themeRaw) ?? .white,
+            paperSize: PaperSize(rawValue: manifest.note.paperSizeRaw ?? "") ?? .letter,
             isFavorite: manifest.note.isFavorite,
             isTrashed: false,
             createdAt: Date(),
@@ -816,6 +818,7 @@ final class NoteFileStore {
             noteKindRaw: note.noteKindRaw,
             templateRaw: note.templateRaw,
             themeRaw: note.themeRaw,
+            paperSizeRaw: note.paperSizeRaw,
             pagesJSON: note.pagesJSON,
             isFavorite: note.isFavorite,
             isTrashed: note.isTrashed,
@@ -834,6 +837,7 @@ final class NoteFileStore {
         note.noteKindRaw = dto.noteKindRaw
         note.templateRaw = dto.templateRaw
         note.themeRaw = dto.themeRaw
+        note.paperSizeRaw = dto.paperSizeRaw ?? PaperSize.letter.rawValue
         note.pagesJSON = dto.pagesJSON
         note.isFavorite = dto.isFavorite
         note.isTrashed = dto.isTrashed
