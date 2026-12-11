@@ -142,7 +142,31 @@ struct SettingsView: View {
                 }
                 .listRowBackground(StudioTheme.surfaceElevated)
 
-                Section("Local Backup & Files") {
+                Section("Cloud & Local Backup") {
+                    NavigationLink {
+                        GoogleDriveBackupView()
+                    } label: {
+                        HStack {
+                            Label("Google Drive Backup", systemImage: "icloud.and.arrow.up")
+                            Spacer()
+                            if GoogleDriveBackupManager.shared.isSignedIn {
+                                if let lastDate = settings.googleDriveLastBackupDate {
+                                    Text(lastDate.formatted(date: .abbreviated, time: .omitted))
+                                        .font(.caption)
+                                        .foregroundStyle(StudioTheme.textSecondary)
+                                } else {
+                                    Text("Connected")
+                                        .font(.caption)
+                                        .foregroundStyle(.green)
+                                }
+                            } else {
+                                Text("Off")
+                                    .font(.caption)
+                                    .foregroundStyle(StudioTheme.textSecondary)
+                            }
+                        }
+                    }
+
                     Button {
                         exportBackup()
                     } label: {
@@ -155,7 +179,7 @@ struct SettingsView: View {
                         Label("Restore Backup (.zip)", systemImage: "arrow.down.doc")
                     }
 
-                    Text("Backups include all notebooks, PDFs, ink drawings, sticky notes, tape strips, folders, and tags.")
+                    Text("Backups include all notebooks, PDFs, ink drawings, sticky notes, tape strips, links, folders, and tags.")
                         .font(.caption)
                         .foregroundStyle(StudioTheme.textSecondary)
                 }

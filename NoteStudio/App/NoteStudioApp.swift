@@ -35,8 +35,11 @@ struct NoteStudioApp: App {
                 .onChange(of: settings.keepScreenAwake) { _, _ in
                     syncIdleTimer()
                 }
-                .onChange(of: scenePhase) { _, _ in
+                .onChange(of: scenePhase) { _, newPhase in
                     syncIdleTimer()
+                    if newPhase == .background || newPhase == .active {
+                        GoogleDriveBackupManager.shared.runAutoBackupIfNeeded(context: sharedModelContainer.mainContext)
+                    }
                 }
         }
         .modelContainer(sharedModelContainer)

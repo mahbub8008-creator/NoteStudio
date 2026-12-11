@@ -42,10 +42,12 @@ EXPECTED_FILES = [
     "NoteStudio/Services/PenStrokeProcessor.swift",
     "NoteStudio/Services/BoxLassoSelectionEngine.swift",
     "NoteStudio/Services/PDFThumbnailCache.swift",
+    "NoteStudio/Services/GoogleDriveBackupService.swift",
     "NoteStudio/Views/Library/SubjectSidebarView.swift",
     "NoteStudio/Views/Library/NoteCardView.swift",
     "NoteStudio/Views/Library/LibrarySplitView.swift",
     "NoteStudio/Views/Settings/SettingsView.swift",
+    "NoteStudio/Views/Settings/GoogleDriveBackupView.swift",
     "NoteStudio/Views/Editor/OverlayCanvasLayer.swift",
     "NoteStudio/Views/Editor/CustomPenCanvasView.swift",
     "NoteStudio/Views/Editor/HighlighterRenderView.swift",
@@ -71,6 +73,7 @@ EXPECTED_FILES = [
     "NoteStudioTests/ShapeAndInkProcessorTests.swift",
     "NoteStudioTests/PDFServiceTests.swift",
     "NoteStudioTests/WorkspaceAndToolbarTests.swift",
+    "NoteStudioTests/GoogleDriveBackupTests.swift",
 ]
 
 

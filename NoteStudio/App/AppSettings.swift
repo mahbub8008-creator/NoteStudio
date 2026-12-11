@@ -318,6 +318,32 @@ final class AppSettings {
         didSet { defaults.set(pagesThumbnailSize.rawValue, forKey: Keys.pagesThumbnailSize) }
     }
 
+    var googleDriveClientID: String {
+        didSet { defaults.set(googleDriveClientID, forKey: Keys.googleDriveClientID) }
+    }
+
+    var googleDriveAutoBackupEnabled: Bool {
+        didSet { defaults.set(googleDriveAutoBackupEnabled, forKey: Keys.googleDriveAutoBackupEnabled) }
+    }
+
+    var googleDriveBackupFrequency: GoogleDriveBackupFrequency {
+        didSet { defaults.set(googleDriveBackupFrequency.rawValue, forKey: Keys.googleDriveBackupFrequency) }
+    }
+
+    var googleDriveIncludePDFs: Bool {
+        didSet { defaults.set(googleDriveIncludePDFs, forKey: Keys.googleDriveIncludePDFs) }
+    }
+
+    var googleDriveLastBackupDate: Date? {
+        didSet {
+            if let date = googleDriveLastBackupDate {
+                defaults.set(date.timeIntervalSince1970, forKey: Keys.googleDriveLastBackupTimestamp)
+            } else {
+                defaults.removeObject(forKey: Keys.googleDriveLastBackupTimestamp)
+            }
+        }
+    }
+
     private enum Keys {
         static let defaultTemplate = "settings.defaultTemplate"
         static let defaultTheme = "settings.defaultTheme"
@@ -365,6 +391,11 @@ final class AppSettings {
         static let tapePattern = "settings.tapePattern"
         static let notesThumbnailSize = "settings.notesThumbnailSize"
         static let pagesThumbnailSize = "settings.pagesThumbnailSize"
+        static let googleDriveClientID = "settings.googleDriveClientID"
+        static let googleDriveAutoBackupEnabled = "settings.googleDriveAutoBackupEnabled"
+        static let googleDriveBackupFrequency = "settings.googleDriveBackupFrequency"
+        static let googleDriveIncludePDFs = "settings.googleDriveIncludePDFs"
+        static let googleDriveLastBackupTimestamp = "settings.googleDriveLastBackupTimestamp"
         static let didAlignTopToolbarRowV1 = "settings.didAlignTopToolbarRowV1"
         static let didMigrateMonolineLaserV1 = "settings.didMigrateMonolineLaserV1"
     }
@@ -560,6 +591,22 @@ final class AppSettings {
 
         let pagesThumbRaw = defaults.string(forKey: Keys.pagesThumbnailSize) ?? ThumbnailSize.medium.rawValue
         self.pagesThumbnailSize = ThumbnailSize(rawValue: pagesThumbRaw) ?? .medium
+
+        self.googleDriveClientID = defaults.string(forKey: Keys.googleDriveClientID) ?? ""
+        self.googleDriveAutoBackupEnabled = defaults.bool(forKey: Keys.googleDriveAutoBackupEnabled)
+        let gdFreqRaw = defaults.string(forKey: Keys.googleDriveBackupFrequency) ?? GoogleDriveBackupFrequency.daily.rawValue
+        self.googleDriveBackupFrequency = GoogleDriveBackupFrequency(rawValue: gdFreqRaw) ?? .daily
+        if defaults.object(forKey: Keys.googleDriveIncludePDFs) == nil {
+            self.googleDriveIncludePDFs = true
+        } else {
+            self.googleDriveIncludePDFs = defaults.bool(forKey: Keys.googleDriveIncludePDFs)
+        }
+        if defaults.object(forKey: Keys.googleDriveLastBackupTimestamp) != nil {
+            let ts = defaults.double(forKey: Keys.googleDriveLastBackupTimestamp)
+            self.googleDriveLastBackupDate = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+        } else {
+            self.googleDriveLastBackupDate = nil
+        }
 
         if defaults.object(forKey: Keys.toolbarScale) == nil {
             self.toolbarScale = AppSettings.defaultToolbarScale
