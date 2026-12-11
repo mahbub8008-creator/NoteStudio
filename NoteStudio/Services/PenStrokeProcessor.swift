@@ -100,9 +100,10 @@ enum PenStrokeProcessor {
                 var cornerDamping = 1.0
                 if len1 > 0.25 && len2 > 0.25 {
                     let cosTurn = (v1x * v2x + v1y * v2y) / (len1 * len2)
-                    if cosTurn < 0.35 {
-                        // Sharp turn (> ~70 deg): preserve crisp vertex
-                        cornerDamping = max(0.0, (cosTurn + 0.25) / 0.60) * 0.35
+                    if cosTurn < 0.70 {
+                        // Lock sharp corners (>= ~87 deg) and smoothly ramp 45..87 deg turns
+                        let t = max(0.0, (cosTurn - 0.05) / 0.65)
+                        cornerDamping = t * t
                     }
                 }
 
