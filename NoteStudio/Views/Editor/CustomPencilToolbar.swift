@@ -278,15 +278,26 @@ struct CustomPencilToolbar: View {
                 session.selectCanvasTool(.pen)
             }
         } label: {
-            VStack(spacing: 1.5 * s) {
-                Image(systemName: session.penStyle.iconName)
-                    .font(.system(size: 14.5 * s, weight: .semibold))
-                Capsule()
-                    .fill(Color(hex: session.penColorHex))
-                    .frame(width: 12 * s, height: 3 * s)
-                    .overlay(Capsule().stroke(StudioTheme.border, lineWidth: 0.6))
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 1.5 * s) {
+                    Image(systemName: session.penStyle.iconName)
+                        .font(.system(size: 14.5 * s, weight: .semibold))
+                    Capsule()
+                        .fill(Color(hex: session.penColorHex))
+                        .frame(width: 12 * s, height: 3 * s)
+                        .overlay(Capsule().stroke(StudioTheme.border, lineWidth: 0.6))
+                }
+                .frame(width: 31 * s, height: 30 * s)
+
+                if session.penStraightLineMode {
+                    Image(systemName: "line.diagonal")
+                        .font(.system(size: 7 * s, weight: .bold))
+                        .padding(1.5 * s)
+                        .background(StudioTheme.accent, in: Circle())
+                        .foregroundStyle(StudioTheme.accentOn)
+                        .offset(x: 1 * s, y: -1 * s)
+                }
             }
-            .frame(width: 31 * s, height: 30 * s)
             .background(isDraw && session.activeCanvasTool == .pen ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
             .overlay(
                 RoundedRectangle(cornerRadius: 8 * s)
@@ -527,11 +538,11 @@ struct CustomPencilToolbar: View {
     private var moreUtilitiesMenu: some View {
         Menu {
             Button {
-                session.isRulerActive.toggle()
+                session.penStraightLineMode.toggle()
             } label: {
                 Label(
-                    session.isRulerActive ? "Hide Ruler" : "Show Ruler",
-                    systemImage: session.isRulerActive ? "checkmark" : "ruler"
+                    session.penStraightLineMode ? "Freehand Pen" : "Straight Line Pen",
+                    systemImage: session.penStraightLineMode ? "checkmark" : "line.diagonal"
                 )
             }
 
@@ -767,7 +778,7 @@ struct CustomPencilToolbar: View {
                     }
                 }
             } else {
-                // Pen (default draw)
+                // Custom Pen (default draw)
                 HStack(spacing: 7 * s) {
                     ForEach(penColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.penColorHex == hex) {
@@ -780,6 +791,19 @@ struct CustomPencilToolbar: View {
                     )
                 }
                 hairlineDivider(vertical: true)
+                HStack(spacing: 3 * s) {
+                    ForEach(CustomPenStyle.allCases) { style in
+                        compactIconButton(
+                            systemName: style.iconName,
+                            label: style.displayName,
+                            isSelected: session.penStyle == style,
+                            size: CGSize(width: 24, height: 24)
+                        ) {
+                            session.penStyle = style
+                        }
+                    }
+                }
+                hairlineDivider(vertical: true)
                 HStack(spacing: 5 * s) {
                     ForEach(penWidths, id: \.self) { w in
                         sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.penWidth - w) < 0.8) {
@@ -787,7 +811,15 @@ struct CustomPencilToolbar: View {
                         }
                     }
                     compactIconButton(
-                        systemName: "scribble.variable",
+                        systemName: "line.diagonal",
+                        label: "Straight Line Pen",
+                        isSelected: session.penStraightLineMode,
+                        size: CGSize(width: 24, height: 24)
+                    ) {
+                        session.penStraightLineMode.toggle()
+                    }
+                    compactIconButton(
+                        systemName: "slider.horizontal.3",
                         label: "Pen Options",
                         isSelected: showPenPopover,
                         size: CGSize(width: 24, height: 24)
@@ -912,6 +944,14 @@ struct CustomPencilToolbar: View {
                         session.penWidth = w
                     }
                 }
+                compactIconButton(
+                    systemName: "line.diagonal",
+                    label: "Straight Line Pen",
+                    isSelected: session.penStraightLineMode,
+                    size: CGSize(width: 24, height: 24)
+                ) {
+                    session.penStraightLineMode.toggle()
+                }
             }
         }
         .padding(.vertical, 2 * s)
@@ -919,17 +959,73 @@ struct CustomPencilToolbar: View {
 
     // MARK: - Popovers
 
+    private var penPreviewStroke: PenStroke {
+        let steps = 28
+        let pts: [PenPoint] = (0...steps).map { i in
+            let t = Double(i) / Double(steps)
+            let x = 18.0 + t * 238.0
+            let y = session.penStraightLineMode
+                ? 26.0
+                : (26.0 - sin(t * .pi * 2.0) * 11.5)
+            let pressure = 0.22 + 0.70 * sin(t * .pi)
+            let altitude = session.penStyle == .pencil ? (0.45 + 0.50 * cos(t * .pi)) : (.pi / 2.0)
+            return PenPoint(x: x, y: y, pressure: pressure, altitude: altitude, timestamp: t * 0.32)
+        }
+        return PenStroke(
+            points: session.penStraightLineMode ? [pts.first!, pts.last!] : pts,
+            colorHex: session.penColorHex,
+            width: Double(session.penWidth),
+            opacity: 1.0,
+            style: session.penStyle,
+            lineStyle: settings.inkLineStyle,
+            pressureSensitivity: session.penPressureSensitivity,
+            isStraightLine: session.penStraightLineMode
+        )
+    }
+
     private var penPopover: some View {
         @Bindable var bindableSession = session
         @Bindable var bindableSettings = settings
+        let isLightInk = session.penColorHex.uppercased() == "#FFFFFF"
         return Form {
-            Section("Pen Style") {
+            Section("Custom Pen") {
                 Picker("Style", selection: $bindableSession.penStyle) {
                     ForEach(CustomPenStyle.allCases) { style in
                         Label(style.displayName, systemImage: style.iconName).tag(style)
                     }
                 }
                 .pickerStyle(.segmented)
+
+                Canvas { context, _ in
+                    let geom = PenStrokeProcessor.makeRenderGeometry(for: penPreviewStroke, cacheable: false)
+                    var layerCtx = context
+                    layerCtx.opacity = Double(geom.opacity)
+                    let inkColor = Color(hex: geom.colorHex)
+                    if geom.isFilledRibbon {
+                        layerCtx.fill(Path(geom.cgPath), with: .color(inkColor), style: FillStyle(eoFill: false))
+                    } else {
+                        layerCtx.stroke(
+                            Path(geom.cgPath),
+                            with: .color(inkColor),
+                            style: StrokeStyle(
+                                lineWidth: geom.lineWidth,
+                                lineCap: .round,
+                                lineJoin: .round,
+                                dash: geom.dashPattern
+                            )
+                        )
+                    }
+                }
+                .frame(height: 52)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isLightInk ? Color(hex: "#181E29") : Color(hex: "#F8FAFC"))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(StudioTheme.border, lineWidth: 1)
+                )
+                .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 8, trailing: 14))
             }
 
             Section("Color & Thickness") {
@@ -958,7 +1054,18 @@ struct CustomPencilToolbar: View {
                         Spacer()
                         Text(String(format: "%.1f pt", session.penWidth)).foregroundStyle(.secondary)
                     }
-                    Slider(value: $bindableSession.penWidth, in: 1...20, step: 0.5)
+                    Slider(value: $bindableSession.penWidth, in: 0.5...24, step: 0.5)
+                }
+
+                if session.penStyle != .monoline {
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Pressure & Dynamics")
+                            Spacer()
+                            Text("\(Int((session.penPressureSensitivity * 100).rounded()))%").foregroundStyle(.secondary)
+                        }
+                        Slider(value: $bindableSession.penPressureSensitivity, in: 0...1, step: 0.05)
+                    }
                 }
             }
 
@@ -968,7 +1075,16 @@ struct CustomPencilToolbar: View {
                         Label(style.displayName, systemImage: style.iconName).tag(style)
                     }
                 }
+                Toggle("Straight Line Mode", isOn: $bindableSession.penStraightLineMode)
                 Toggle("Auto-Shape on Hold", isOn: $bindableSettings.autoShapeEnabled)
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text("Streamline Stabilization")
+                        Spacer()
+                        Text("\(Int(settings.stabilizationStrength * 100))%").foregroundStyle(.secondary)
+                    }
+                    Slider(value: $bindableSettings.stabilizationStrength, in: 0...1, step: 0.05)
+                }
                 Toggle("Apple Pencil Only", isOn: $bindableSettings.pencilOnlyDrawing)
                     .onChange(of: settings.pencilOnlyDrawing) { _, newValue in
                         session.updateDrawingPolicy(pencilOnly: newValue)
@@ -978,19 +1094,11 @@ struct CustomPencilToolbar: View {
                         Text(level.displayName).tag(level)
                     }
                 }
-                VStack(alignment: .leading) {
-                    HStack {
-                        Text("Stabilization")
-                        Spacer()
-                        Text("\(Int(settings.stabilizationStrength * 100))%").foregroundStyle(.secondary)
-                    }
-                    Slider(value: $bindableSettings.stabilizationStrength, in: 0...1, step: 0.05)
-                }
             }
         }
         .scrollContentBackground(.hidden)
         .background(StudioTheme.canvas)
-        .frame(width: 330, height: 540)
+        .frame(width: 335, height: 590)
     }
 
     private var highlighterPopover: some View {

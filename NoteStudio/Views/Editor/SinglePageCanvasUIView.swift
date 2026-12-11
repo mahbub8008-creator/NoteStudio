@@ -1,13 +1,12 @@
 import PDFKit
-import PencilKit
 import SwiftUI
 import UIKit
 
-final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
+final class SinglePageCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
     let pageID: UUID
     var noteID: UUID?
     let templateView = PaperTemplateUIView()
-    let canvasView = PKCanvasView()
+    let penCanvasView = CustomPenCanvasView()
     let laserView = LaserPointerOverlayView()
     let boxLassoView = BoxLassoOverlayView()
 
@@ -28,12 +27,17 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     var showHoverPreview: Bool = true
     var pencilOnlyDrawing: Bool = true {
         didSet {
-            canvasView.drawingPolicy = pencilOnlyDrawing ? .pencilOnly : .anyInput
             boxLassoView.pencilOnly = pencilOnlyDrawing
         }
     }
 
     var activeTool: CustomCanvasTool = .pen
+    var penStyle: CustomPenStyle = .pen
+    var penColorHex: String = "#111827"
+    var penWidth: CGFloat = 3.5
+    var penPressureSensitivity: Double = 0.65
+    var penStraightLineMode: Bool = false
+
     var highlighterColorHex: String = "#FFE600"
     var highlighterWidth: CGFloat = 20.0
     var highlighterOpacity: CGFloat = 0.42
@@ -48,9 +52,9 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     var lassoIncludeInk: Bool = true
     var lassoIncludeHighlights: Bool = true
 
-    var onDrawingChanged: ((PKDrawing) -> Void)?
+    var onInkStrokesChanged: (([PenStroke]) -> Void)?
     var onHighlightsChanged: (([HighlightStroke]) -> Void)?
-    var onCanvasBecameActive: ((PKCanvasView) -> Void)?
+    var onPageBecameActive: (() -> Void)?
     var onDidEndUsingTool: (() -> Void)?
     var onPencilDoubleTap: (() -> Void)?
     var onDoubleTapFitToWindow: (() -> Void)? {
@@ -62,8 +66,16 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     var snapshotPDFPageProvider: (() -> (page: PDFPage, displayBox: PDFDisplayBox)?)?
     var snapshotOverlaysProvider: (() -> (noteID: UUID, payload: PageOverlaysPayload)?)?
 
+    var inkStrokes: [PenStroke] {
+        penCanvasView.strokes
+    }
+
     var highlightStrokes: [HighlightStroke] {
         highlightState.strokes
+    }
+
+    var isPenDrawingEnabled: Bool {
+        penGesture?.isEnabled ?? false
     }
 
     private(set) var hasUnsavedDrawingChanges: Bool = false
@@ -81,24 +93,19 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     }
 
     private var lastDrawnKind: LastDrawnKind = .none
-    private var isProgrammaticUpdate = false
-    private var lastSubmittedStrokeCount = 0
-    private var activeStrokeEndedAt: Date?
 
     private let hoverRingLayer = CAShapeLayer()
-    private var touchTrackerGesture: StrokeHoldTrackerGesture?
+    private var penGesture: CustomPenStrokeGesture?
     private var highlighterGesture: HighlighterStrokeGesture?
-    private var highlightEraserGesture: HighlightEraserGesture?
+    private var eraserGesture: CanvasEraserGesture?
     private var doubleTapFitGesture: UITapGestureRecognizer?
+    private let snapFeedbackGenerator = UIImpactFeedbackGenerator(style: .light)
 
-    private let fallbackUndoManager = UndoManager()
-    private var activeUndoManager: UndoManager {
-        canvasView.undoManager ?? fallbackUndoManager
-    }
+    private let pageUndoManager = UndoManager()
 
     private var selectedInkIndices = IndexSet()
     private var selectedHighlightIndices = IndexSet()
-    private var boxTransformSnapshot: (PKDrawing, [HighlightStroke])?
+    private var boxTransformSnapshot: ([PenStroke], [HighlightStroke])?
 
     init(pageID: UUID) {
         self.pageID = pageID
@@ -116,7 +123,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         guard window != nil else { return }
         var current = superview
         while let view = current {
-            if let scrollView = view as? UIScrollView, !(scrollView is PKCanvasView) {
+            if let scrollView = view as? UIScrollView {
                 let hasGuard = (scrollView.gestureRecognizers?.contains { $0 is PalmRejectionGestureRecognizer } ?? false)
                     || (scrollView.superview?.gestureRecognizers?.contains { $0 is PalmRejectionGestureRecognizer } ?? false)
                 if !hasGuard {
@@ -145,7 +152,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     private func setupHierarchy() {
         backgroundColor = .clear
         templateView.translatesAutoresizingMaskIntoConstraints = false
-        canvasView.translatesAutoresizingMaskIntoConstraints = false
+        penCanvasView.translatesAutoresizingMaskIntoConstraints = false
         boxLassoView.translatesAutoresizingMaskIntoConstraints = false
         laserView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -158,7 +165,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
         addSubview(templateView)
         addSubview(host.view)
-        addSubview(canvasView)
+        addSubview(penCanvasView)
         addSubview(boxLassoView)
         addSubview(laserView)
 
@@ -173,10 +180,10 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             host.view.trailingAnchor.constraint(equalTo: trailingAnchor),
             host.view.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            canvasView.topAnchor.constraint(equalTo: topAnchor),
-            canvasView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            canvasView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            canvasView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            penCanvasView.topAnchor.constraint(equalTo: topAnchor),
+            penCanvasView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            penCanvasView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            penCanvasView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             boxLassoView.topAnchor.constraint(equalTo: topAnchor),
             boxLassoView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -189,34 +196,32 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             laserView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
-        canvasView.backgroundColor = .clear
-        canvasView.isOpaque = false
-        canvasView.delegate = self
-
         boxLassoView.isHidden = true
         laserView.isUserInteractionEnabled = false
         laserView.onBecameActive = { [weak self] in
-            guard let self else { return }
-            self.onCanvasBecameActive?(self.canvasView)
+            self?.onPageBecameActive?()
         }
 
         let pencilInteraction = UIPencilInteraction()
         pencilInteraction.delegate = self
-        canvasView.addInteraction(pencilInteraction)
+        addInteraction(pencilInteraction)
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
         addGestureRecognizer(hover)
 
-        let tracker = StrokeHoldTrackerGesture(target: self, action: nil)
-        tracker.delegate = self
-        tracker.cancelsTouchesInView = false
-        tracker.delaysTouchesBegan = false
-        tracker.delaysTouchesEnded = false
-        tracker.onHoldFinished = { [weak self] heldLongEnough in
-            self?.activeStrokeEndedAt = heldLongEnough ? Date() : nil
+        let customPen = CustomPenStrokeGesture(target: self, action: #selector(handlePenGesture(_:)))
+        customPen.delegate = self
+        customPen.cancelsTouchesInView = true
+        customPen.delaysTouchesBegan = false
+        customPen.delaysTouchesEnded = false
+        customPen.shouldAcceptTouch = { [weak self] touch in
+            self?.shouldAcceptCanvasToolTouch(touch) ?? false
         }
-        canvasView.addGestureRecognizer(tracker)
-        self.touchTrackerGesture = tracker
+        customPen.onDwellHold = { [weak self] recognizer in
+            self?.handlePenHoldSnap(recognizer)
+        }
+        addGestureRecognizer(customPen)
+        self.penGesture = customPen
 
         let hlGesture = HighlighterStrokeGesture(target: self, action: #selector(handleHighlighterGesture(_:)))
         hlGesture.delegate = self
@@ -233,17 +238,17 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         addGestureRecognizer(hlGesture)
         self.highlighterGesture = hlGesture
 
-        let hlEraser = HighlightEraserGesture(target: self, action: #selector(handleHighlightEraserGesture(_:)))
-        hlEraser.delegate = self
-        hlEraser.cancelsTouchesInView = false
-        hlEraser.delaysTouchesBegan = false
-        hlEraser.delaysTouchesEnded = false
-        hlEraser.isEnabled = false
-        hlEraser.shouldAcceptTouch = { [weak self] touch in
+        let unifiedEraser = CanvasEraserGesture(target: self, action: #selector(handleEraserGesture(_:)))
+        unifiedEraser.delegate = self
+        unifiedEraser.cancelsTouchesInView = true
+        unifiedEraser.delaysTouchesBegan = false
+        unifiedEraser.delaysTouchesEnded = false
+        unifiedEraser.isEnabled = false
+        unifiedEraser.shouldAcceptTouch = { [weak self] touch in
             self?.shouldAcceptCanvasToolTouch(touch) ?? false
         }
-        addGestureRecognizer(hlEraser)
-        self.highlightEraserGesture = hlEraser
+        addGestureRecognizer(unifiedEraser)
+        self.eraserGesture = unifiedEraser
 
         let doubleTapFit = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTapFit(_:)))
         doubleTapFit.numberOfTapsRequired = 2
@@ -264,26 +269,21 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         layer.addSublayer(hoverRingLayer)
     }
 
-    func applyDrawing(_ drawing: PKDrawing) {
-        applyDrawingInternal(drawing, markDirty: false)
-    }
-
-    private func applyDrawingInternal(_ drawing: PKDrawing, markDirty: Bool) {
-        isProgrammaticUpdate = true
-        defer { isProgrammaticUpdate = false }
-        canvasView.drawing = drawing
-        lastSubmittedStrokeCount = drawing.strokes.count
-        if !markDirty {
-            hasUnsavedDrawingChanges = false
-        } else {
-            hasUnsavedDrawingChanges = true
-        }
+    func applyInkStrokes(_ strokes: [PenStroke]) {
+        penCanvasView.setStrokes(strokes)
+        hasUnsavedDrawingChanges = false
+        pageUndoManager.removeAllActions()
     }
 
     func applyHighlights(_ strokes: [HighlightStroke]) {
         highlightState.strokes = strokes
         highlightState.activeStroke = nil
         hasUnsavedHighlightChanges = false
+        pageUndoManager.removeAllActions()
+    }
+
+    func setRenderZoomScale(_ zoomScale: CGFloat) {
+        penCanvasView.setRenderZoomScale(zoomScale)
     }
 
     func applyTemplate(_ template: PaperTemplate, theme: PaperTheme) {
@@ -312,6 +312,12 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         }
 
         activeTool = session.activeCanvasTool
+        penStyle = session.penStyle
+        penColorHex = session.penColorHex
+        penWidth = session.penWidth
+        penPressureSensitivity = session.penPressureSensitivity
+        penStraightLineMode = session.penStraightLineMode
+
         highlighterColorHex = session.highlighterColorHex
         highlighterWidth = session.highlighterWidth
         highlighterOpacity = session.highlighterOpacity
@@ -332,20 +338,18 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         laserView.laserSize = session.laserSize
         laserView.trailDuration = session.laserTrailDuration
 
-        canvasView.tool = session.currentPKTool
-        canvasView.isRulerActive = session.isRulerActive
-
         let isDrawMode = (session.toolMode == .draw)
         isUserInteractionEnabled = isDrawMode
 
+        let isPenActive = isDrawMode && session.activeCanvasTool == .pen
         let isHighlighterActive = isDrawMode && session.activeCanvasTool == .highlighter
-        let isHighlightEraserActive = isDrawMode && session.activeCanvasTool == .eraser && session.eraserTarget != .inkOnly
+        let isEraserActive = isDrawMode && session.activeCanvasTool == .eraser
         let isLassoActive = isDrawMode && session.activeCanvasTool == .lasso
         let isLaserActive = isDrawMode && session.activeCanvasTool == .laser
 
+        penGesture?.isEnabled = isPenActive
         highlighterGesture?.isEnabled = isHighlighterActive
-        highlightEraserGesture?.isEnabled = isHighlightEraserActive
-        highlightEraserGesture?.cancelsTouchesInView = (session.eraserTarget == .highlighterOnly)
+        eraserGesture?.isEnabled = isEraserActive
 
         boxLassoView.lassoMode = session.lassoMode
         boxLassoView.isHidden = !isLassoActive
@@ -355,47 +359,46 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         }
 
         laserView.isUserInteractionEnabled = isLaserActive
-
-        let enablePKCanvasGesture: Bool
-        if !isDrawMode {
-            enablePKCanvasGesture = false
-        } else {
-            switch session.activeCanvasTool {
-            case .pen:
-                enablePKCanvasGesture = true
-            case .highlighter:
-                enablePKCanvasGesture = false
-            case .eraser:
-                enablePKCanvasGesture = (session.eraserTarget != .highlighterOnly)
-            case .lasso:
-                enablePKCanvasGesture = false
-            case .laser:
-                enablePKCanvasGesture = false
-            }
-        }
-        canvasView.drawingGestureRecognizer.isEnabled = enablePKCanvasGesture
     }
 
-    // MARK: - Undo / Redo
+    // MARK: - Unified Undo / Redo
 
     func performUndo() {
-        activeUndoManager.undo()
+        pageUndoManager.undo()
         clearBoxSelection()
     }
 
     func performRedo() {
-        activeUndoManager.redo()
+        pageUndoManager.redo()
         clearBoxSelection()
+    }
+
+    private func setInkStrokesWithUndo(_ newStrokes: [PenStroke], actionName: String) {
+        let oldStrokes = penCanvasView.strokes
+        guard oldStrokes != newStrokes else { return }
+        applyInkStrokesState(newStrokes, notify: true)
+        pageUndoManager.registerUndo(withTarget: self) { target in
+            target.setInkStrokesWithUndo(oldStrokes, actionName: actionName)
+        }
+        pageUndoManager.setActionName(actionName)
+    }
+
+    private func applyInkStrokesState(_ strokes: [PenStroke], notify: Bool) {
+        penCanvasView.setStrokes(strokes)
+        if notify {
+            hasUnsavedDrawingChanges = true
+            onInkStrokesChanged?(strokes)
+        }
     }
 
     private func setHighlightsWithUndo(_ newStrokes: [HighlightStroke], actionName: String) {
         let oldStrokes = highlightState.strokes
         guard oldStrokes != newStrokes else { return }
         applyHighlightsState(newStrokes, notify: true)
-        activeUndoManager.registerUndo(withTarget: self) { target in
+        pageUndoManager.registerUndo(withTarget: self) { target in
             target.setHighlightsWithUndo(oldStrokes, actionName: actionName)
         }
-        activeUndoManager.setActionName(actionName)
+        pageUndoManager.setActionName(actionName)
     }
 
     private func applyHighlightsState(_ strokes: [HighlightStroke], notify: Bool) {
@@ -408,46 +411,47 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
     }
 
     private func registerCombinedUndo(
-        oldDrawing: PKDrawing,
+        oldInk: [PenStroke],
         oldHighlights: [HighlightStroke],
-        newDrawing: PKDrawing,
+        newInk: [PenStroke],
         newHighlights: [HighlightStroke],
         actionName: String
     ) {
-        activeUndoManager.registerUndo(withTarget: self) { target in
+        pageUndoManager.registerUndo(withTarget: self) { target in
             target.applyCombinedState(
-                drawing: oldDrawing,
+                ink: oldInk,
                 highlights: oldHighlights,
-                counterpartDrawing: newDrawing,
+                counterpartInk: newInk,
                 counterpartHighlights: newHighlights,
                 actionName: actionName
             )
         }
-        activeUndoManager.setActionName(actionName)
+        pageUndoManager.setActionName(actionName)
     }
 
     private func applyCombinedState(
-        drawing: PKDrawing,
+        ink: [PenStroke],
         highlights: [HighlightStroke],
-        counterpartDrawing: PKDrawing,
+        counterpartInk: [PenStroke],
         counterpartHighlights: [HighlightStroke],
         actionName: String
     ) {
-        applyDrawingInternal(drawing, markDirty: true)
-        applyHighlightsState(highlights, notify: true)
-        onDrawingChanged?(drawing)
+        let inkChanged = (ink != penCanvasView.strokes)
+        let highlightsChanged = (highlights != highlightState.strokes)
+        applyInkStrokesState(ink, notify: inkChanged)
+        applyHighlightsState(highlights, notify: highlightsChanged)
         clearBoxSelection()
 
-        activeUndoManager.registerUndo(withTarget: self) { target in
+        pageUndoManager.registerUndo(withTarget: self) { target in
             target.applyCombinedState(
-                drawing: counterpartDrawing,
+                ink: counterpartInk,
                 highlights: counterpartHighlights,
-                counterpartDrawing: drawing,
+                counterpartInk: ink,
                 counterpartHighlights: highlights,
                 actionName: actionName
             )
         }
-        activeUndoManager.setActionName(actionName)
+        pageUndoManager.setActionName(actionName)
     }
 
     // MARK: - Snap Shape / Straighten
@@ -468,21 +472,177 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             return true
         }
 
-        var strokes = canvasView.drawing.strokes
-        guard let last = strokes.last,
-              let snapped = ShapeAndInkProcessor.recognizeShapeIfApplicable(last) else {
-            return false
+        guard let last = penCanvasView.strokes.last else { return false }
+        var snappedStroke: PenStroke?
+        if let recognized = ShapeAndInkProcessor.recognizePenShape(last) {
+            snappedStroke = recognized.stroke
+        } else if !last.isStraightLine,
+                  let start = last.points.first,
+                  let end = last.points.last,
+                  hypot(end.x - start.x, end.y - start.y) >= 16.0 {
+            var straight = last
+            straight.points = PenStrokeProcessor.straightenedPoints(from: start, to: end, snapAxis: true)
+            straight.isStraightLine = true
+            snappedStroke = straight
         }
-        let finalStrokes = ShapeAndInkProcessor.convertToStyledStrokes(snapped, style: inkLineStyle)
-        strokes.removeLast()
-        strokes.append(contentsOf: finalStrokes)
-        isProgrammaticUpdate = true
-        defer { isProgrammaticUpdate = false }
-        canvasView.drawing = PKDrawing(strokes: strokes)
-        lastSubmittedStrokeCount = strokes.count
-        hasUnsavedDrawingChanges = true
-        onDrawingChanged?(canvasView.drawing)
+
+        guard let replacement = snappedStroke, replacement != last else { return false }
+        var updated = penCanvasView.strokes
+        updated[updated.count - 1] = replacement
+        setInkStrokesWithUndo(updated, actionName: "Snap Shape")
         return true
+    }
+
+    // MARK: - Custom Pen Gesture Handling (240Hz Coalesced + Predicted Tail + Live Hold-to-Shape)
+
+    private func makePenStroke(points: [PenPoint], isStraightLine: Bool) -> PenStroke {
+        PenStroke(
+            points: points,
+            colorHex: penColorHex,
+            width: Double(penWidth),
+            opacity: 1.0,
+            style: penStyle,
+            lineStyle: inkLineStyle,
+            pressureSensitivity: penPressureSensitivity,
+            isStraightLine: isStraightLine
+        )
+    }
+
+    @objc private func handlePenGesture(_ recognizer: CustomPenStrokeGesture) {
+        switch recognizer.state {
+        case .began:
+            onPageBecameActive?()
+            let initial = recognizer.sampleCurrentTouch(in: self)
+            recognizer.beginStroke(with: initial, enableHoldTimer: autoShapeEnabled && !penStraightLineMode)
+            let preview = makePenStroke(
+                points: [initial],
+                isStraightLine: penStraightLineMode
+            )
+            penCanvasView.setActiveStroke(preview)
+
+        case .changed:
+            let coalesced = recognizer.sampleCoalescedTouches(in: self)
+            let currentSample = coalesced.last ?? recognizer.sampleCurrentTouch(in: self)
+
+            if penStraightLineMode || recognizer.isLineSnapped {
+                let startPt = recognizer.startSample
+                let linePts = PenStrokeProcessor.straightenedPoints(from: startPt, to: currentSample, snapAxis: true)
+                penCanvasView.setActiveStroke(makePenStroke(points: linePts, isStraightLine: true))
+                return
+            }
+
+            if let lockedShape = recognizer.lockedClosedShape {
+                penCanvasView.setActiveStroke(lockedShape)
+                return
+            }
+
+            for rawSample in coalesced {
+                let filtered: PenPoint
+                if let prev = recognizer.samples.last {
+                    filtered = PenStrokeProcessor.streamlinedPoint(
+                        raw: rawSample,
+                        previous: prev,
+                        strength: stabilizationStrength
+                    )
+                } else {
+                    filtered = rawSample
+                }
+                recognizer.appendFilteredSample(
+                    filtered,
+                    enableHoldTimer: autoShapeEnabled && !penStraightLineMode
+                )
+            }
+
+            // Append transient hardware-predicted Apple Pencil samples for near-zero visual latency
+            var previewPoints = recognizer.samples
+            let predicted = recognizer.samplePredictedTouches(in: self)
+            if !predicted.isEmpty, var prev = previewPoints.last {
+                let predStrength = max(0.25, stabilizationStrength)
+                for predRaw in predicted.prefix(2) {
+                    let next = PenStrokeProcessor.streamlinedPoint(raw: predRaw, previous: prev, strength: predStrength)
+                    previewPoints.append(next)
+                    prev = next
+                }
+            }
+            penCanvasView.setActiveStroke(makePenStroke(points: previewPoints, isStraightLine: false))
+
+        case .ended:
+            let finalTouchSample = recognizer.sampleCurrentTouch(in: self)
+            let finalStroke: PenStroke
+
+            if penStraightLineMode || recognizer.isLineSnapped {
+                let linePts = PenStrokeProcessor.straightenedPoints(
+                    from: recognizer.startSample,
+                    to: finalTouchSample,
+                    snapAxis: true
+                )
+                finalStroke = makePenStroke(points: linePts, isStraightLine: true)
+            } else if let lockedShape = recognizer.lockedClosedShape {
+                finalStroke = lockedShape
+            } else {
+                var rawSamples = recognizer.samples
+                if let last = rawSamples.last,
+                   hypot(finalTouchSample.x - last.x, finalTouchSample.y - last.y) >= 0.25 {
+                    rawSamples.append(finalTouchSample)
+                }
+                let smoothed = PenStrokeProcessor.smoothFreehandPoints(rawSamples, strength: stabilizationStrength)
+                finalStroke = makePenStroke(points: smoothed, isStraightLine: false)
+            }
+
+            guard !finalStroke.points.isEmpty else {
+                penCanvasView.setActiveStroke(nil)
+                return
+            }
+
+            let oldStrokes = penCanvasView.strokes
+            penCanvasView.appendCommittedStroke(finalStroke)
+            lastDrawnKind = .ink
+            hasUnsavedDrawingChanges = true
+            pageUndoManager.registerUndo(withTarget: self) { target in
+                target.setInkStrokesWithUndo(oldStrokes, actionName: "Pen Stroke")
+            }
+            pageUndoManager.setActionName("Pen Stroke")
+            onInkStrokesChanged?(penCanvasView.strokes)
+            onStrokeApproachedEdge?(finalStroke.boundingBox)
+
+        case .cancelled, .failed:
+            penCanvasView.setActiveStroke(nil)
+
+        default:
+            break
+        }
+    }
+
+    private func handlePenHoldSnap(_ recognizer: CustomPenStrokeGesture) {
+        guard autoShapeEnabled,
+              !penStraightLineMode,
+              !recognizer.isLineSnapped,
+              recognizer.lockedClosedShape == nil,
+              recognizer.samples.count >= 3 else {
+            return
+        }
+
+        let candidate = makePenStroke(points: recognizer.samples, isStraightLine: false)
+        if let recognized = ShapeAndInkProcessor.recognizePenShape(candidate) {
+            switch recognized.kind {
+            case .line:
+                recognizer.markLineSnapped()
+            case .polygon, .ellipse:
+                recognizer.lockClosedShape(recognized.stroke)
+            }
+            penCanvasView.setActiveStroke(recognized.stroke)
+            snapFeedbackGenerator.impactOccurred()
+        } else if HighlightStrokeProcessor.shouldStraightenOnHold(points: recognizer.samples.map(\.cgPoint)),
+                  let current = recognizer.samples.last {
+            recognizer.markLineSnapped()
+            let linePts = PenStrokeProcessor.straightenedPoints(
+                from: recognizer.startSample,
+                to: current,
+                snapAxis: true
+            )
+            penCanvasView.setActiveStroke(makePenStroke(points: linePts, isStraightLine: true))
+            snapFeedbackGenerator.impactOccurred()
+        }
     }
 
     // MARK: - Highlighter Gesture Handling
@@ -492,7 +652,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
         switch recognizer.state {
         case .began:
-            onCanvasBecameActive?(canvasView)
+            onPageBecameActive?()
             recognizer.beginStroke(at: pt)
             updateLiveHighlighterPreview(from: pt, to: pt, straightLine: highlighterStraightLineMode)
 
@@ -562,78 +722,120 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         )
     }
 
-    // MARK: - Highlight Eraser Gesture Handling
+    // MARK: - Unified Ink + Highlight Eraser Gesture Handling
 
-    @objc private func handleHighlightEraserGesture(_ recognizer: HighlightEraserGesture) {
-        let pt = recognizer.location(in: self)
-        let radius = max(4.0, eraserWidth * 0.5)
+    @objc private func handleEraserGesture(_ recognizer: CanvasEraserGesture) {
+        let radius = max(3.5, eraserWidth * 0.5)
+        let eraseInk = (eraserTarget != .highlighterOnly)
+        let eraseHL = (eraserTarget != .inkOnly)
 
         switch recognizer.state {
         case .began:
-            onCanvasBecameActive?(canvasView)
-            recognizer.preEraseSnapshot = highlightState.strokes
+            onPageBecameActive?()
+            recognizer.preEraseInkSnapshot = penCanvasView.strokes
+            recognizer.preEraseHighlightSnapshot = highlightState.strokes
+            let pt = recognizer.location(in: self)
             recognizer.eraserPoints = [pt]
-            let preview = HighlightStrokeProcessor.eraseStrokes(
-                recognizer.preEraseSnapshot,
-                along: recognizer.eraserPoints,
-                style: eraserStyle,
-                eraserRadius: radius
-            )
-            applyHighlightsState(preview, notify: false)
+            applyLiveEraserPreview(recognizer: recognizer, radius: radius, eraseInk: eraseInk, eraseHL: eraseHL)
 
         case .changed:
-            if let last = recognizer.eraserPoints.last, hypot(pt.x - last.x, pt.y - last.y) >= 3.0 {
-                recognizer.eraserPoints.append(pt)
-                let preview = HighlightStrokeProcessor.eraseStrokes(
-                    recognizer.preEraseSnapshot,
-                    along: recognizer.eraserPoints,
-                    style: eraserStyle,
-                    eraserRadius: radius
-                )
-                applyHighlightsState(preview, notify: false)
+            let samples = recognizer.coalescedLocations(in: self)
+            let incoming = samples.isEmpty ? [recognizer.location(in: self)] : samples
+            var didAppend = false
+            for pt in incoming {
+                if let last = recognizer.eraserPoints.last {
+                    if hypot(pt.x - last.x, pt.y - last.y) >= 2.5 {
+                        recognizer.eraserPoints.append(pt)
+                        didAppend = true
+                    }
+                } else {
+                    recognizer.eraserPoints.append(pt)
+                    didAppend = true
+                }
+            }
+            if didAppend {
+                applyLiveEraserPreview(recognizer: recognizer, radius: radius, eraseInk: eraseInk, eraseHL: eraseHL)
             }
 
         case .ended:
-            let finalStrokes = HighlightStrokeProcessor.eraseStrokes(
-                recognizer.preEraseSnapshot,
-                along: recognizer.eraserPoints,
-                style: eraserStyle,
-                eraserRadius: radius
-            )
-            let oldStrokes = recognizer.preEraseSnapshot
-            if oldStrokes != finalStrokes {
-                applyHighlightsState(finalStrokes, notify: true)
-                activeUndoManager.registerUndo(withTarget: self) { target in
-                    target.setHighlightsWithUndo(oldStrokes, actionName: "Erase Highlight")
-                }
-                activeUndoManager.setActionName("Erase Highlight")
+            let oldInk = recognizer.preEraseInkSnapshot
+            let oldHL = recognizer.preEraseHighlightSnapshot
+            let finalInk = eraseInk
+                ? PenStrokeProcessor.eraseStrokes(oldInk, along: recognizer.eraserPoints, style: eraserStyle, eraserRadius: radius)
+                : oldInk
+            let finalHL = eraseHL
+                ? HighlightStrokeProcessor.eraseStrokes(oldHL, along: recognizer.eraserPoints, style: eraserStyle, eraserRadius: radius)
+                : oldHL
+
+            let inkChanged = (oldInk != finalInk)
+            let hlChanged = (oldHL != finalHL)
+
+            if inkChanged || hlChanged {
+                applyInkStrokesState(finalInk, notify: inkChanged)
+                applyHighlightsState(finalHL, notify: hlChanged)
+                registerCombinedUndo(
+                    oldInk: oldInk,
+                    oldHighlights: oldHL,
+                    newInk: finalInk,
+                    newHighlights: finalHL,
+                    actionName: "Erase"
+                )
             }
-            if eraserTarget == .highlighterOnly {
-                DispatchQueue.main.async { [weak self] in
-                    self?.onDidEndUsingTool?()
-                }
+
+            DispatchQueue.main.async { [weak self] in
+                self?.onDidEndUsingTool?()
             }
 
         case .cancelled, .failed:
-            applyHighlightsState(recognizer.preEraseSnapshot, notify: false)
+            applyInkStrokesState(recognizer.preEraseInkSnapshot, notify: false)
+            applyHighlightsState(recognizer.preEraseHighlightSnapshot, notify: false)
 
         default:
             break
         }
     }
 
-    // MARK: - Box Lasso Wiring
+    private func applyLiveEraserPreview(
+        recognizer: CanvasEraserGesture,
+        radius: CGFloat,
+        eraseInk: Bool,
+        eraseHL: Bool
+    ) {
+        if eraseInk {
+            let previewInk = PenStrokeProcessor.eraseStrokes(
+                recognizer.preEraseInkSnapshot,
+                along: recognizer.eraserPoints,
+                style: eraserStyle,
+                eraserRadius: radius
+            )
+            if previewInk != penCanvasView.strokes {
+                applyInkStrokesState(previewInk, notify: false)
+            }
+        }
+        if eraseHL {
+            let previewHL = HighlightStrokeProcessor.eraseStrokes(
+                recognizer.preEraseHighlightSnapshot,
+                along: recognizer.eraserPoints,
+                style: eraserStyle,
+                eraserRadius: radius
+            )
+            if previewHL != highlightState.strokes {
+                applyHighlightsState(previewHL, notify: false)
+            }
+        }
+    }
+
+    // MARK: - Box & Freeform Lasso Wiring
 
     private func wireBoxLassoCallbacks() {
         boxLassoView.onBecameActive = { [weak self] in
-            guard let self else { return }
-            self.onCanvasBecameActive?(self.canvasView)
+            self?.onPageBecameActive?()
         }
 
         boxLassoView.onRequestSelection = { [weak self] marquee in
             guard let self else { return false }
             self.selectedInkIndices = self.lassoIncludeInk
-                ? BoxLassoSelectionEngine.selectInkStrokeIndices(in: self.canvasView.drawing, marqueeRect: marquee)
+                ? BoxLassoSelectionEngine.selectPenStrokeIndices(in: self.penCanvasView.strokes, marqueeRect: marquee)
                 : IndexSet()
             self.selectedHighlightIndices = self.lassoIncludeHighlights
                 ? BoxLassoSelectionEngine.selectHighlightIndices(in: self.highlightState.strokes, marqueeRect: marquee)
@@ -644,7 +846,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         boxLassoView.onRequestFreeformSelection = { [weak self] polygon in
             guard let self else { return false }
             self.selectedInkIndices = self.lassoIncludeInk
-                ? BoxLassoSelectionEngine.selectInkStrokeIndices(in: self.canvasView.drawing, polygon: polygon)
+                ? BoxLassoSelectionEngine.selectPenStrokeIndices(in: self.penCanvasView.strokes, polygon: polygon)
                 : IndexSet()
             self.selectedHighlightIndices = self.lassoIncludeHighlights
                 ? BoxLassoSelectionEngine.selectHighlightIndices(in: self.highlightState.strokes, polygon: polygon)
@@ -659,19 +861,19 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
         boxLassoView.onBeginTransformSelection = { [weak self] in
             guard let self else { return }
-            self.boxTransformSnapshot = (self.canvasView.drawing, self.highlightState.strokes)
+            self.boxTransformSnapshot = (self.penCanvasView.strokes, self.highlightState.strokes)
         }
 
         boxLassoView.onTranslateSelection = { [weak self] delta in
             guard let self else { return nil }
             let result = BoxLassoSelectionEngine.translateSelection(
-                drawing: self.canvasView.drawing,
+                inkStrokes: self.penCanvasView.strokes,
                 inkIndices: self.selectedInkIndices,
                 highlights: self.highlightState.strokes,
                 highlightIndices: self.selectedHighlightIndices,
                 delta: delta
             )
-            self.applyDrawingInternal(result.0, markDirty: true)
+            self.applyInkStrokesState(result.0, notify: false)
             self.applyHighlightsState(result.1, notify: false)
             return self.currentSelectionBounds()
         }
@@ -679,7 +881,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         boxLassoView.onScaleSelection = { [weak self] anchor, sx, sy in
             guard let self else { return nil }
             let result = BoxLassoSelectionEngine.scaleSelection(
-                drawing: self.canvasView.drawing,
+                inkStrokes: self.penCanvasView.strokes,
                 inkIndices: self.selectedInkIndices,
                 highlights: self.highlightState.strokes,
                 highlightIndices: self.selectedHighlightIndices,
@@ -687,7 +889,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
                 scaleX: sx,
                 scaleY: sy
             )
-            self.applyDrawingInternal(result.0, markDirty: true)
+            self.applyInkStrokesState(result.0, notify: false)
             self.applyHighlightsState(result.1, notify: false)
             return self.currentSelectionBounds()
         }
@@ -695,40 +897,46 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         boxLassoView.onEndTransformSelection = { [weak self] in
             guard let self, let snapshot = self.boxTransformSnapshot else { return }
             self.boxTransformSnapshot = nil
-            let newDrawing = self.canvasView.drawing
+            let newInk = self.penCanvasView.strokes
             let newHighlights = self.highlightState.strokes
-            guard snapshot.0.dataRepresentation() != newDrawing.dataRepresentation() || snapshot.1 != newHighlights else { return }
-            self.hasUnsavedDrawingChanges = true
-            self.hasUnsavedHighlightChanges = true
+            let inkChanged = (snapshot.0 != newInk)
+            let hlChanged = (snapshot.1 != newHighlights)
+            guard inkChanged || hlChanged else { return }
+
+            if inkChanged {
+                self.hasUnsavedDrawingChanges = true
+                self.onInkStrokesChanged?(newInk)
+            }
+            if hlChanged {
+                self.hasUnsavedHighlightChanges = true
+                self.onHighlightsChanged?(newHighlights)
+            }
             self.registerCombinedUndo(
-                oldDrawing: snapshot.0,
+                oldInk: snapshot.0,
                 oldHighlights: snapshot.1,
-                newDrawing: newDrawing,
+                newInk: newInk,
                 newHighlights: newHighlights,
                 actionName: "Transform Selection"
             )
-            self.onDrawingChanged?(newDrawing)
-            self.onHighlightsChanged?(newHighlights)
         }
 
         boxLassoView.onRecolorSelection = { [weak self] hex in
             guard let self else { return }
-            let oldDrawing = self.canvasView.drawing
+            let oldInk = self.penCanvasView.strokes
             let oldHighlights = self.highlightState.strokes
             let result = BoxLassoSelectionEngine.recolorSelection(
-                drawing: oldDrawing,
+                inkStrokes: oldInk,
                 inkIndices: self.selectedInkIndices,
                 highlights: oldHighlights,
                 highlightIndices: self.selectedHighlightIndices,
                 colorHex: hex
             )
-            self.applyDrawingInternal(result.0, markDirty: true)
-            self.applyHighlightsState(result.1, notify: true)
-            self.onDrawingChanged?(result.0)
+            self.applyInkStrokesState(result.0, notify: result.0 != oldInk)
+            self.applyHighlightsState(result.1, notify: result.1 != oldHighlights)
             self.registerCombinedUndo(
-                oldDrawing: oldDrawing,
+                oldInk: oldInk,
                 oldHighlights: oldHighlights,
-                newDrawing: result.0,
+                newInk: result.0,
                 newHighlights: result.1,
                 actionName: "Recolor Selection"
             )
@@ -736,23 +944,22 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
         boxLassoView.onDuplicateSelection = { [weak self] in
             guard let self else { return nil }
-            let oldDrawing = self.canvasView.drawing
+            let oldInk = self.penCanvasView.strokes
             let oldHighlights = self.highlightState.strokes
             let result = BoxLassoSelectionEngine.duplicateSelection(
-                drawing: oldDrawing,
+                inkStrokes: oldInk,
                 inkIndices: self.selectedInkIndices,
                 highlights: oldHighlights,
                 highlightIndices: self.selectedHighlightIndices
             )
             self.selectedInkIndices = result.newInkIndices
             self.selectedHighlightIndices = result.newHighlightIndices
-            self.applyDrawingInternal(result.drawing, markDirty: true)
-            self.applyHighlightsState(result.highlights, notify: true)
-            self.onDrawingChanged?(result.drawing)
+            self.applyInkStrokesState(result.inkStrokes, notify: result.inkStrokes != oldInk)
+            self.applyHighlightsState(result.highlights, notify: result.highlights != oldHighlights)
             self.registerCombinedUndo(
-                oldDrawing: oldDrawing,
+                oldInk: oldInk,
                 oldHighlights: oldHighlights,
-                newDrawing: result.drawing,
+                newInk: result.inkStrokes,
                 newHighlights: result.highlights,
                 actionName: "Duplicate Selection"
             )
@@ -761,23 +968,22 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
         boxLassoView.onDeleteSelection = { [weak self] in
             guard let self else { return }
-            let oldDrawing = self.canvasView.drawing
+            let oldInk = self.penCanvasView.strokes
             let oldHighlights = self.highlightState.strokes
             let result = BoxLassoSelectionEngine.deleteSelection(
-                drawing: oldDrawing,
+                inkStrokes: oldInk,
                 inkIndices: self.selectedInkIndices,
                 highlights: oldHighlights,
                 highlightIndices: self.selectedHighlightIndices
             )
             self.selectedInkIndices.removeAll()
             self.selectedHighlightIndices.removeAll()
-            self.applyDrawingInternal(result.0, markDirty: true)
-            self.applyHighlightsState(result.1, notify: true)
-            self.onDrawingChanged?(result.0)
+            self.applyInkStrokesState(result.0, notify: result.0 != oldInk)
+            self.applyHighlightsState(result.1, notify: result.1 != oldHighlights)
             self.registerCombinedUndo(
-                oldDrawing: oldDrawing,
+                oldInk: oldInk,
                 oldHighlights: oldHighlights,
-                newDrawing: result.0,
+                newInk: result.0,
                 newHighlights: result.1,
                 actionName: "Delete Selection"
             )
@@ -805,7 +1011,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
 
     private func currentSelectionBounds() -> CGRect? {
         BoxLassoSelectionEngine.selectionBounds(
-            drawing: canvasView.drawing,
+            inkStrokes: penCanvasView.strokes,
             inkIndices: selectedInkIndices,
             highlights: highlightState.strokes,
             highlightIndices: selectedHighlightIndices
@@ -829,7 +1035,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             template: showTemplateBackground ? templateView.template : nil,
             theme: templateView.theme,
             highlights: highlightState.strokes,
-            drawing: canvasView.drawing,
+            inkStrokes: penCanvasView.strokes,
             overlays: overlaySource?.payload,
             noteID: overlaySource?.noteID,
             isDarkPaper: highlightState.isDarkPaper,
@@ -851,69 +1057,6 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         boxLassoView.clearSelectionUI()
     }
 
-    // MARK: - PKCanvasViewDelegate
-
-    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-        onCanvasBecameActive?(canvasView)
-    }
-
-    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
-        DispatchQueue.main.async { [weak self] in
-            self?.onDidEndUsingTool?()
-        }
-    }
-
-    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-        guard !isProgrammaticUpdate else { return }
-
-        var strokes = canvasView.drawing.strokes
-        if strokes.count > lastSubmittedStrokeCount, let latest = strokes.last {
-            lastDrawnKind = .ink
-            var transformed: [PKStroke] = []
-            let wasHeld: Bool
-            if let endedAt = activeStrokeEndedAt, Date().timeIntervalSince(endedAt) < 0.75 {
-                wasHeld = true
-            } else {
-                wasHeld = false
-            }
-            activeStrokeEndedAt = nil
-
-            var working = latest
-            var snappedShape = false
-            if autoShapeEnabled && wasHeld,
-               let shapeStroke = ShapeAndInkProcessor.recognizeShapeIfApplicable(working) {
-                working = shapeStroke
-                snappedShape = true
-            }
-
-            if !snappedShape && stabilizationStrength > 0.02 {
-                working = ShapeAndInkProcessor.stabilizeStroke(working, strength: stabilizationStrength)
-            }
-
-            if inkLineStyle != .solid {
-                transformed = ShapeAndInkProcessor.convertToStyledStrokes(working, style: inkLineStyle)
-            } else {
-                transformed = [working]
-            }
-
-            if snappedShape || stabilizationStrength > 0.02 || inkLineStyle != .solid {
-                strokes.removeLast()
-                strokes.append(contentsOf: transformed)
-                isProgrammaticUpdate = true
-                canvasView.drawing = PKDrawing(strokes: strokes)
-                isProgrammaticUpdate = false
-            }
-        }
-
-        lastSubmittedStrokeCount = canvasView.drawing.strokes.count
-        hasUnsavedDrawingChanges = true
-        onDrawingChanged?(canvasView.drawing)
-
-        if let lastBounds = canvasView.drawing.strokes.last?.renderBounds {
-            onStrokeApproachedEdge?(lastBounds)
-        }
-    }
-
     // MARK: - UIPencilInteractionDelegate
 
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
@@ -926,7 +1069,7 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
         onDoubleTapFitToWindow?()
     }
 
-    // MARK: - Hover Ring & Laser Hover
+    // MARK: - Hover Ring
 
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
         guard showHoverPreview else {
@@ -949,13 +1092,8 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
                 width = 14
                 hoverRingLayer.strokeColor = UIColor.systemBlue.withAlphaComponent(0.65).cgColor
             case .pen:
-                if let ink = canvasView.tool as? PKInkingTool {
-                    width = max(6, ink.width)
-                    hoverRingLayer.strokeColor = ink.color.withAlphaComponent(0.65).cgColor
-                } else {
-                    width = 8
-                    hoverRingLayer.strokeColor = UIColor.systemBlue.withAlphaComponent(0.55).cgColor
-                }
+                width = max(5, penWidth)
+                hoverRingLayer.strokeColor = UIColor(hex: penColorHex).withAlphaComponent(0.72).cgColor
             case .laser:
                 width = max(6, laserView.laserSize)
                 hoverRingLayer.strokeColor = laserView.laserColor.withAlphaComponent(0.65).cgColor
@@ -991,83 +1129,234 @@ final class SinglePageCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilIntera
             }
             return true
         }
-        if gestureRecognizer === touchTrackerGesture || otherGestureRecognizer === touchTrackerGesture {
-            return true
-        }
-        if (gestureRecognizer === highlightEraserGesture && otherGestureRecognizer === canvasView.drawingGestureRecognizer) ||
-           (otherGestureRecognizer === highlightEraserGesture && gestureRecognizer === canvasView.drawingGestureRecognizer) {
-            return eraserTarget == .all
-        }
         return false
     }
 }
 
-// MARK: - Supporting Gesture Recognizers
+// MARK: - Custom Pen 240Hz Coalesced & Predicted Touch Gesture
 
-private final class StrokeHoldTrackerGesture: UIGestureRecognizer {
-    var onHoldFinished: ((Bool) -> Void)?
+private final class CustomPenStrokeGesture: UIGestureRecognizer {
+    var shouldAcceptTouch: ((UITouch) -> Bool)?
+    var onDwellHold: ((CustomPenStrokeGesture) -> Void)?
+
+    private(set) var startSample: PenPoint = PenPoint(x: 0, y: 0)
+    private(set) var samples: [PenPoint] = []
+    private(set) var isLineSnapped: Bool = false
+    private(set) var lockedClosedShape: PenStroke?
 
     private var trackedTouch: UITouch?
-    private var lastPoint: CGPoint = .zero
-    private var lastMovedAt: Date = Date()
+    private var latestCoalescedTouches: [UITouch] = []
+    private var latestPredictedTouches: [UITouch] = []
+    private var strokeStartTimestamp: TimeInterval = 0
+    private var lastDwellAnchor: CGPoint = .zero
+    private var dwellTimer: Timer?
+
+    deinit {
+        dwellTimer?.invalidate()
+    }
+
+    func beginStroke(with initial: PenPoint, enableHoldTimer: Bool) {
+        startSample = initial
+        samples = [initial]
+        lastDwellAnchor = initial.cgPoint
+        isLineSnapped = false
+        lockedClosedShape = nil
+        if enableHoldTimer {
+            scheduleDwellTimer()
+        } else {
+            dwellTimer?.invalidate()
+        }
+    }
+
+    func appendFilteredSample(_ point: PenPoint, enableHoldTimer: Bool) {
+        if let last = samples.last {
+            if hypot(point.x - last.x, point.y - last.y) >= 0.35 {
+                samples.append(point)
+            }
+        } else {
+            samples.append(point)
+        }
+
+        if hypot(point.x - lastDwellAnchor.x, point.y - lastDwellAnchor.y) > 3.8 {
+            lastDwellAnchor = point.cgPoint
+            if enableHoldTimer && !isLineSnapped && lockedClosedShape == nil {
+                scheduleDwellTimer()
+            }
+        }
+    }
+
+    func markLineSnapped() {
+        isLineSnapped = true
+        dwellTimer?.invalidate()
+    }
+
+    func lockClosedShape(_ shape: PenStroke) {
+        lockedClosedShape = shape
+        dwellTimer?.invalidate()
+    }
+
+    func sampleCurrentTouch(in targetView: UIView) -> PenPoint {
+        guard let touch = trackedTouch else {
+            return samples.last ?? startSample
+        }
+        return makeSample(from: touch, in: targetView)
+    }
+
+    func sampleCoalescedTouches(in targetView: UIView) -> [PenPoint] {
+        latestCoalescedTouches.map { makeSample(from: $0, in: targetView) }
+    }
+
+    func samplePredictedTouches(in targetView: UIView) -> [PenPoint] {
+        latestPredictedTouches.map { makeSample(from: $0, in: targetView) }
+    }
+
+    private func makeSample(from touch: UITouch, in targetView: UIView) -> PenPoint {
+        let loc = touch.preciseLocation(in: targetView)
+        let isPencil = (touch.type == .pencil)
+        let pressure = PenStrokeProcessor.normalizedPressure(
+            force: touch.force,
+            maximumPossibleForce: touch.maximumPossibleForce,
+            isPencil: isPencil
+        )
+        let altitude = isPencil ? Double(touch.altitudeAngle) : (.pi / 2.0)
+        let azimuth = isPencil ? Double(touch.azimuthAngle(in: targetView)) : 0.0
+        let relTime = max(0.0, touch.timestamp - strokeStartTimestamp)
+        return PenPoint(
+            loc,
+            pressure: pressure,
+            altitude: altitude,
+            azimuth: azimuth,
+            timestamp: relTime
+        )
+    }
+
+    private func scheduleDwellTimer() {
+        dwellTimer?.invalidate()
+        dwellTimer = Timer.scheduledTimer(withTimeInterval: 0.26, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.state == .began || self.state == .changed else { return }
+                self.onDwellHold?(self)
+            }
+        }
+    }
+
+    private func activeAcceptedDirectCount(in event: UIEvent, fallback: Set<UITouch>) -> Int {
+        let all = event.allTouches ?? fallback
+        return all.filter { touch in
+            touch.type == .direct
+                && touch.phase != .ended
+                && touch.phase != .cancelled
+                && (shouldAcceptTouch?(touch) ?? true)
+        }.count
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        if let pencil = touches.first(where: { $0.type == .pencil }) {
-            trackedTouch = pencil
-            StylusActivityTracker.shared.beginStylusTouch(source: self)
-            lastPoint = pencil.location(in: view)
-            lastMovedAt = Date()
-        } else if trackedTouch == nil, let first = touches.first {
-            trackedTouch = first
-            lastPoint = first.location(in: view)
-            lastMovedAt = Date()
+        if let tracked = trackedTouch {
+            if tracked.type == .pencil {
+                return
+            }
+            if touches.contains(where: { $0.type == .pencil }) || activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
+                trackedTouch = nil
+                dwellTimer?.invalidate()
+                state = .cancelled
+            }
+            return
         }
-        state = .possible
+
+        if let pencil = touches.first(where: { $0.type == .pencil }), shouldAcceptTouch?(pencil) ?? true {
+            StylusActivityTracker.shared.beginStylusTouch(source: self)
+            trackedTouch = pencil
+            strokeStartTimestamp = pencil.timestamp
+            latestCoalescedTouches = event.coalescedTouches(for: pencil) ?? [pencil]
+            latestPredictedTouches = []
+            state = .began
+            return
+        }
+
+        guard let direct = touches.first(where: { shouldAcceptTouch?($0) ?? true }) else {
+            state = .failed
+            return
+        }
+        if activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
+            state = .failed
+            return
+        }
+        trackedTouch = direct
+        strokeStartTimestamp = direct.timestamp
+        latestCoalescedTouches = event.coalescedTouches(for: direct) ?? [direct]
+        latestPredictedTouches = []
+        state = .began
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        guard let tracked = trackedTouch, touches.contains(tracked) else { return }
+        guard let tracked = trackedTouch else { return }
         if tracked.type == .pencil {
-            StylusActivityTracker.shared.recordStylusActivity(source: self)
+            if touches.contains(tracked) {
+                StylusActivityTracker.shared.recordStylusActivity(source: self)
+                latestCoalescedTouches = event.coalescedTouches(for: tracked) ?? [tracked]
+                latestPredictedTouches = event.predictedTouches(for: tracked) ?? []
+                state = .changed
+            }
+            return
         }
-        let pt = tracked.location(in: view)
-        if hypot(pt.x - lastPoint.x, pt.y - lastPoint.y) > 4.5 {
-            lastPoint = pt
-            lastMovedAt = Date()
+        if activeAcceptedDirectCount(in: event, fallback: touches) > 1 {
+            trackedTouch = nil
+            dwellTimer?.invalidate()
+            state = .cancelled
+            return
+        }
+        if touches.contains(tracked) {
+            latestCoalescedTouches = event.coalescedTouches(for: tracked) ?? [tracked]
+            latestPredictedTouches = event.predictedTouches(for: tracked) ?? []
+            state = .changed
         }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
-        guard let tracked = trackedTouch, touches.contains(tracked) else { return }
-        let heldDuration = Date().timeIntervalSince(lastMovedAt)
-        if tracked.type == .pencil {
-            StylusActivityTracker.shared.endStylusTouch(source: self)
+        if let tracked = trackedTouch, touches.contains(tracked) {
+            dwellTimer?.invalidate()
+            latestCoalescedTouches = event.coalescedTouches(for: tracked) ?? [tracked]
+            latestPredictedTouches = []
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
+            state = .ended
+            trackedTouch = nil
         }
-        trackedTouch = nil
-        onHoldFinished?(heldDuration >= 0.28)
-        state = .failed
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
-        guard let tracked = trackedTouch, touches.contains(tracked) else { return }
-        if tracked.type == .pencil {
-            StylusActivityTracker.shared.endStylusTouch(source: self)
+        if let tracked = trackedTouch, touches.contains(tracked) {
+            dwellTimer?.invalidate()
+            latestCoalescedTouches = []
+            latestPredictedTouches = []
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
+            trackedTouch = nil
+            state = .cancelled
         }
-        trackedTouch = nil
-        onHoldFinished?(false)
-        state = .failed
     }
 
     override func reset() {
         super.reset()
+        dwellTimer?.invalidate()
+        dwellTimer = nil
         trackedTouch = nil
+        latestCoalescedTouches.removeAll(keepingCapacity: true)
+        latestPredictedTouches.removeAll(keepingCapacity: true)
         StylusActivityTracker.shared.endStylusTouch(source: self)
+        samples.removeAll(keepingCapacity: true)
+        isLineSnapped = false
+        lockedClosedShape = nil
     }
 }
+
+// MARK: - Supporting Highlighter & Eraser Gestures
 
 private final class HighlighterStrokeGesture: UIGestureRecognizer {
     var shouldAcceptTouch: ((UITouch) -> Bool)?
@@ -1219,11 +1508,18 @@ private final class HighlighterStrokeGesture: UIGestureRecognizer {
     }
 }
 
-private final class HighlightEraserGesture: UIGestureRecognizer {
+private final class CanvasEraserGesture: UIGestureRecognizer {
     var shouldAcceptTouch: ((UITouch) -> Bool)?
-    var preEraseSnapshot: [HighlightStroke] = []
+    var preEraseInkSnapshot: [PenStroke] = []
+    var preEraseHighlightSnapshot: [HighlightStroke] = []
     var eraserPoints: [CGPoint] = []
+
     private var trackedTouch: UITouch?
+    private var latestCoalescedTouches: [UITouch] = []
+
+    func coalescedLocations(in targetView: UIView?) -> [CGPoint] {
+        latestCoalescedTouches.map { $0.preciseLocation(in: targetView) }
+    }
 
     private func activeAcceptedDirectCount(in event: UIEvent, fallback: Set<UITouch>) -> Int {
         let all = event.allTouches ?? fallback
@@ -1251,6 +1547,7 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
         if let pencil = touches.first(where: { $0.type == .pencil }), shouldAcceptTouch?(pencil) ?? true {
             StylusActivityTracker.shared.beginStylusTouch(source: self)
             trackedTouch = pencil
+            latestCoalescedTouches = event.coalescedTouches(for: pencil) ?? [pencil]
             state = .began
             return
         }
@@ -1264,6 +1561,7 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
             return
         }
         trackedTouch = direct
+        latestCoalescedTouches = event.coalescedTouches(for: direct) ?? [direct]
         state = .began
     }
 
@@ -1273,6 +1571,7 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
         if tracked.type == .pencil {
             if touches.contains(tracked) {
                 StylusActivityTracker.shared.recordStylusActivity(source: self)
+                latestCoalescedTouches = event.coalescedTouches(for: tracked) ?? [tracked]
                 state = .changed
             }
             return
@@ -1283,6 +1582,7 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
             return
         }
         if touches.contains(tracked) {
+            latestCoalescedTouches = event.coalescedTouches(for: tracked) ?? [tracked]
             state = .changed
         }
     }
@@ -1290,6 +1590,7 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
         if let tracked = trackedTouch, touches.contains(tracked) {
+            latestCoalescedTouches = event.coalescedTouches(for: tracked) ?? [tracked]
             if tracked.type == .pencil {
                 StylusActivityTracker.shared.endStylusTouch(source: self)
             }
@@ -1301,6 +1602,7 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
         if let tracked = trackedTouch, touches.contains(tracked) {
+            latestCoalescedTouches = []
             if tracked.type == .pencil {
                 StylusActivityTracker.shared.endStylusTouch(source: self)
             }
@@ -1312,8 +1614,10 @@ private final class HighlightEraserGesture: UIGestureRecognizer {
     override func reset() {
         super.reset()
         trackedTouch = nil
+        latestCoalescedTouches.removeAll(keepingCapacity: true)
         StylusActivityTracker.shared.endStylusTouch(source: self)
-        preEraseSnapshot.removeAll(keepingCapacity: true)
+        preEraseInkSnapshot.removeAll(keepingCapacity: true)
+        preEraseHighlightSnapshot.removeAll(keepingCapacity: true)
         eraserPoints.removeAll(keepingCapacity: true)
     }
 }

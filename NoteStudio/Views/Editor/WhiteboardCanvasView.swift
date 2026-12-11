@@ -141,7 +141,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         pageView.frame = container.bounds
         pageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         pageView.applyTemplate(template, theme: theme)
-        pageView.applyDrawing(NoteFileStore.shared.loadDrawing(noteID: noteID, pageID: pageID))
+        pageView.applyInkStrokes(NoteFileStore.shared.loadInkStrokes(noteID: noteID, pageID: pageID))
         pageView.applyHighlights(NoteFileStore.shared.loadHighlights(noteID: noteID, pageID: pageID))
 
         let overlayHost = UIHostingController(rootView: makeOverlayView())
@@ -175,15 +175,18 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         context.coordinator.doubleTapGesture = doubleTap
         PalmRejectionGestureRecognizer.installIfNeeded(on: scroll)
 
-        pageView.onDrawingChanged = { [weak coordinator = context.coordinator] drawing in
-            try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
-            coordinator?.expandCanvasIfNeeded(strokeBounds: drawing.bounds)
+        pageView.onInkStrokesChanged = { strokes in
+            try? NoteFileStore.shared.saveInkStrokes(strokes, noteID: noteID, pageID: pageID)
         }
         pageView.onHighlightsChanged = { strokes in
             try? NoteFileStore.shared.saveHighlights(strokes, noteID: noteID, pageID: pageID)
         }
-        pageView.onCanvasBecameActive = { canvas in
-            session.registerCanvas(canvas, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
+        pageView.onStrokeApproachedEdge = { [weak coordinator = context.coordinator] bounds in
+            coordinator?.expandCanvasIfNeeded(strokeBounds: bounds)
+        }
+        pageView.onPageBecameActive = { [weak pageView] in
+            guard let pageView else { return }
+            session.registerPageView(pageView, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
             onPaneFocused?()
         }
         pageView.onDidEndUsingTool = {
@@ -220,7 +223,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
 
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                session.registerCanvas(pageView.canvasView, singlePageView: pageView, pencilOnly: settings.pencilOnlyDrawing, makeActive: false)
+                session.registerPageView(pageView, pencilOnly: settings.pencilOnlyDrawing, makeActive: false)
                 context.coordinator.restoreInitialViewportIfNeeded(in: scroll)
             }
         }
@@ -255,7 +258,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         NotificationCenter.default.removeObserver(coordinator)
         coordinator.saveCurrentViewportState()
         if let pageView = coordinator.pageView {
-            coordinator.parent.session.unregisterCanvas(pageView.canvasView, singlePageView: pageView)
+            coordinator.parent.session.unregisterPageView(pageView)
         }
     }
 
@@ -304,6 +307,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
                     let clampedZoom = min(max(CGFloat(savedZoom), scroll.minimumZoomScale), scroll.maximumZoomScale)
                     scroll.setZoomScale(clampedZoom, animated: false)
                     parent.currentZoom = clampedZoom
+                    pageView?.setRenderZoomScale(clampedZoom)
                 }
                 if let anchorX = saved.viewportAnchorX,
                    let anchorY = saved.viewportAnchorY,
@@ -372,6 +376,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             MainActor.assumeIsolated {
                 parent.currentZoom = scrollView.zoomScale
+                pageView?.setRenderZoomScale(scrollView.zoomScale)
                 saveCurrentViewportState()
             }
         }
@@ -404,7 +409,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
 
             var contentRect = CGRect.null
             if let pageView {
-                let drawingBounds = pageView.canvasView.drawing.bounds
+                let drawingBounds = pageView.penCanvasView.contentBounds
                 if !drawingBounds.isNull && !drawingBounds.isEmpty {
                     contentRect = contentRect.union(drawingBounds)
                 }

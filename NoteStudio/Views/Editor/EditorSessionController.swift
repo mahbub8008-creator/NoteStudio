@@ -3,7 +3,7 @@ import Observation
 import PencilKit
 import UIKit
 
-enum CustomPenStyle: String, CaseIterable, Identifiable {
+enum CustomPenStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     case pen
     case monoline
     case fountain
@@ -76,9 +76,7 @@ enum CustomCanvasTool: String, CaseIterable, Identifiable {
 @Observable
 final class EditorSessionController {
     private let settings: AppSettings
-    private let registeredCanvases = NSHashTable<PKCanvasView>.weakObjects()
     private let registeredPageViews = NSHashTable<SinglePageCanvasUIView>.weakObjects()
-    weak var activeCanvasView: PKCanvasView?
     weak var activeSinglePageView: SinglePageCanvasUIView?
 
     var activeCanvasTool: CustomCanvasTool {
@@ -118,6 +116,28 @@ final class EditorSessionController {
     var penWidth: CGFloat {
         didSet {
             settings.penWidth = Double(penWidth)
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var penPressureSensitivity: Double {
+        didSet {
+            let clamped = min(1.0, max(0.0, penPressureSensitivity))
+            if penPressureSensitivity != clamped {
+                penPressureSensitivity = clamped
+                return
+            }
+            settings.penPressureSensitivity = clamped
+            applyCurrentToolToAllCanvases()
+        }
+    }
+
+    var penStraightLineMode: Bool {
+        didSet {
+            settings.penStraightLineMode = penStraightLineMode
+            if isRulerActive != penStraightLineMode {
+                isRulerActive = penStraightLineMode
+            }
             applyCurrentToolToAllCanvases()
         }
     }
@@ -242,7 +262,12 @@ final class EditorSessionController {
     var customColors: [String]
 
     var isRulerActive: Bool = false {
-        didSet { applyCurrentToolToAllCanvases() }
+        didSet {
+            if penStraightLineMode != isRulerActive {
+                penStraightLineMode = isRulerActive
+            }
+            applyCurrentToolToAllCanvases()
+        }
     }
 
     init(settings: AppSettings = .shared) {
@@ -253,6 +278,9 @@ final class EditorSessionController {
         self.penStyle = settings.penStyle
         self.penColorHex = settings.penColorHex
         self.penWidth = CGFloat(settings.penWidth)
+        self.penPressureSensitivity = settings.penPressureSensitivity
+        self.penStraightLineMode = settings.penStraightLineMode
+        self.isRulerActive = settings.penStraightLineMode
         self.highlighterColorHex = settings.highlighterColorHex
         self.highlighterWidth = CGFloat(settings.highlighterWidth)
         self.highlighterOpacity = CGFloat(settings.highlighterOpacity)
@@ -322,84 +350,49 @@ final class EditorSessionController {
         applyCurrentToolToAllCanvases()
     }
 
-    func registerCanvas(
-        _ canvasView: PKCanvasView,
-        singlePageView: SinglePageCanvasUIView? = nil,
+    func registerPageView(
+        _ singlePageView: SinglePageCanvasUIView,
         pencilOnly: Bool,
         makeActive: Bool = false
     ) {
-        if !registeredCanvases.contains(canvasView) {
-            registeredCanvases.add(canvasView)
-        }
-        if let singlePageView, !registeredPageViews.contains(singlePageView) {
+        if !registeredPageViews.contains(singlePageView) {
             registeredPageViews.add(singlePageView)
         }
-        canvasView.drawingPolicy = pencilOnly ? .pencilOnly : .anyInput
-        canvasView.tool = currentPKTool
-        canvasView.isRulerActive = isRulerActive
-        singlePageView?.applySessionConfig(session: self, settings: settings)
-        if makeActive || activeCanvasView == nil {
-            if let singlePageView, let previous = activeSinglePageView, previous !== singlePageView {
+        singlePageView.pencilOnlyDrawing = pencilOnly
+        singlePageView.applySessionConfig(session: self, settings: settings)
+        if makeActive || activeSinglePageView == nil {
+            if let previous = activeSinglePageView, previous !== singlePageView {
                 previous.clearSelection()
             }
-            activeCanvasView = canvasView
-            if let singlePageView {
-                activeSinglePageView = singlePageView
-            }
+            activeSinglePageView = singlePageView
         }
     }
 
-    func unregisterCanvas(
-        _ canvasView: PKCanvasView,
-        singlePageView: SinglePageCanvasUIView? = nil
-    ) {
-        registeredCanvases.remove(canvasView)
-        if let singlePageView {
-            registeredPageViews.remove(singlePageView)
-        }
-        if activeCanvasView === canvasView {
-            activeCanvasView = nil
-        }
-        if let singlePageView, activeSinglePageView === singlePageView {
+    func unregisterPageView(_ singlePageView: SinglePageCanvasUIView) {
+        registeredPageViews.remove(singlePageView)
+        if activeSinglePageView === singlePageView {
             activeSinglePageView = nil
         }
     }
 
     func applyCurrentToolToAllCanvases() {
-        let tool = currentPKTool
-        for canvas in registeredCanvases.allObjects {
-            canvas.tool = tool
-            canvas.isRulerActive = isRulerActive
-        }
         for pageView in registeredPageViews.allObjects {
             pageView.applySessionConfig(session: self, settings: settings)
         }
     }
 
     func updateDrawingPolicy(pencilOnly: Bool) {
-        let policy: PKCanvasViewDrawingPolicy = pencilOnly ? .pencilOnly : .anyInput
-        for canvas in registeredCanvases.allObjects {
-            canvas.drawingPolicy = policy
-        }
         for pageView in registeredPageViews.allObjects {
             pageView.pencilOnlyDrawing = pencilOnly
         }
     }
 
     func undo() {
-        if let pageView = activeSinglePageView {
-            pageView.performUndo()
-        } else {
-            activeCanvasView?.undoManager?.undo()
-        }
+        activeSinglePageView?.performUndo()
     }
 
     func redo() {
-        if let pageView = activeSinglePageView {
-            pageView.performRedo()
-        } else {
-            activeCanvasView?.undoManager?.redo()
-        }
+        activeSinglePageView?.performRedo()
     }
 
     @discardableResult

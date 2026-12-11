@@ -78,18 +78,21 @@ final class PDFThumbnailCache: @unchecked Sendable {
             }
 
             let baseThumb = page.thumbnail(of: targetSize, for: .mediaBox)
-            let drawingURL = store.drawingURL(noteID: noteID, pageID: pageID)
+            let inkStrokes = store.loadInkStrokes(noteID: noteID, pageID: pageID)
             let finalImage: UIImage
-            if FileManager.default.fileExists(atPath: drawingURL.path),
-               let drawing = try? PKDrawing(data: Data(contentsOf: drawingURL)),
-               !drawing.strokes.isEmpty {
+            if !inkStrokes.isEmpty {
                 let pageBounds = page.bounds(for: .mediaBox)
                 let renderRect = CGRect(origin: .zero, size: baseThumb.size)
                 let renderer = UIGraphicsImageRenderer(size: baseThumb.size)
-                finalImage = renderer.image { _ in
+                finalImage = renderer.image { ctx in
                     baseThumb.draw(in: renderRect)
-                    let ink = drawing.image(from: CGRect(origin: .zero, size: pageBounds.size), scale: 0.5)
-                    ink.draw(in: renderRect)
+                    let cg = ctx.cgContext
+                    cg.saveGState()
+                    let sx = baseThumb.size.width / max(1.0, pageBounds.width)
+                    let sy = baseThumb.size.height / max(1.0, pageBounds.height)
+                    cg.scaleBy(x: sx, y: sy)
+                    PenStrokeProcessor.drawStrokes(inkStrokes, in: cg)
+                    cg.restoreGState()
                 }
             } else {
                 finalImage = baseThumb

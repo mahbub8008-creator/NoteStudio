@@ -155,6 +155,61 @@ final class NoteFileStoreTests: XCTestCase {
         XCTAssertTrue(store.loadHighlights(noteID: noteID, pageID: page1).isEmpty)
     }
 
+    func testCustomPenInkStrokesRoundTripDuplicationAndLegacyPKMigration() throws {
+        let noteID = UUID()
+        let page1 = UUID()
+        let page2 = UUID()
+        let legacyPage = UUID()
+
+        let penStroke = PenStroke(
+            points: [
+                PenPoint(x: 24, y: 36, pressure: 0.4, altitude: 1.1, azimuth: 0.2, timestamp: 0.0),
+                PenPoint(x: 180, y: 92, pressure: 0.85, altitude: 0.9, azimuth: 0.25, timestamp: 0.12)
+            ],
+            colorHex: "#2563EB",
+            width: 4.5,
+            opacity: 1.0,
+            style: .fountain,
+            lineStyle: .solid,
+            pressureSensitivity: 0.75,
+            isStraightLine: false
+        )
+        try store.saveInkStrokes([penStroke], noteID: noteID, pageID: page1)
+
+        let loaded = store.loadInkStrokes(noteID: noteID, pageID: page1)
+        XCTAssertEqual(loaded, [penStroke])
+
+        try store.duplicatePageAssets(noteID: noteID, sourcePageID: page1, targetPageID: page2)
+        let duplicated = store.loadInkStrokes(noteID: noteID, pageID: page2)
+        XCTAssertEqual(duplicated.count, 1)
+        XCTAssertNotEqual(duplicated[0].id, penStroke.id)
+        XCTAssertEqual(duplicated[0].points, penStroke.points)
+        XCTAssertEqual(duplicated[0].style, .fountain)
+
+        store.deletePageAssets(noteID: noteID, pageID: page1)
+        XCTAssertTrue(store.loadInkStrokes(noteID: noteID, pageID: page1).isEmpty)
+
+        // Legacy .pkdrawing file migrates transparently into custom PenStrokes and cleans up on save
+        let pkInk = PKInk(.fountainPen, color: UIColor(hex: "#DC2626"))
+        let pkPts = [
+            PKStrokePoint(location: CGPoint(x: 15, y: 25), timeOffset: 0, size: CGSize(width: 5, height: 5), opacity: 1, force: 1.4, azimuth: 0, altitude: 1.2),
+            PKStrokePoint(location: CGPoint(x: 95, y: 75), timeOffset: 0.08, size: CGSize(width: 5, height: 5), opacity: 1, force: 1.8, azimuth: 0, altitude: 1.2)
+        ]
+        let legacyDrawing = PKDrawing(strokes: [PKStroke(ink: pkInk, path: PKStrokePath(controlPoints: pkPts, creationDate: Date()))])
+        try store.saveDrawing(legacyDrawing, noteID: noteID, pageID: legacyPage)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.drawingURL(noteID: noteID, pageID: legacyPage).path))
+
+        let migrated = store.loadInkStrokes(noteID: noteID, pageID: legacyPage)
+        XCTAssertEqual(migrated.count, 1)
+        XCTAssertEqual(migrated[0].style, .fountain)
+        XCTAssertEqual(migrated[0].colorHex, "#DC2626")
+        XCTAssertEqual(migrated[0].points.count, 2)
+
+        try store.saveInkStrokes(migrated, noteID: noteID, pageID: legacyPage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.drawingURL(noteID: noteID, pageID: legacyPage).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.inkURL(noteID: noteID, pageID: legacyPage).path))
+    }
+
     func testBookmarksRoundTripToggleAndPageDeleteCleanup() throws {
         let noteID = UUID()
         let page1 = UUID()

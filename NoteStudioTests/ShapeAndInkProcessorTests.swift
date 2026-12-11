@@ -213,4 +213,178 @@ final class ShapeAndInkProcessorTests: XCTestCase {
         )
         XCTAssertTrue(largeRadiusRemoved.isEmpty)
     }
+
+    func testCustomPenStyleDynamicsAndRibbonGeometry() {
+        // Hardware force normalization maps average force (~1.2) near mid-range and finger to 0.5
+        XCTAssertEqual(PenStrokeProcessor.normalizedPressure(force: 0, maximumPossibleForce: 0, isPencil: false), 0.5, accuracy: 0.001)
+        let lightP = PenStrokeProcessor.normalizedPressure(force: 0.25, maximumPossibleForce: 6.67, isPencil: true)
+        let avgP = PenStrokeProcessor.normalizedPressure(force: 1.25, maximumPossibleForce: 6.67, isPencil: true)
+        let heavyP = PenStrokeProcessor.normalizedPressure(force: 3.0, maximumPossibleForce: 6.67, isPencil: true)
+        XCTAssertLessThan(lightP, avgP)
+        XCTAssertLessThan(avgP, heavyP)
+        XCTAssertEqual(heavyP, 1.0, accuracy: 0.001)
+
+        let points = (0...12).map { i -> PenPoint in
+            let t = Double(i) / 12.0
+            return PenPoint(
+                x: 20.0 + t * 180.0,
+                y: 60.0 + sin(t * .pi) * 30.0,
+                pressure: 0.2 + 0.75 * sin(t * .pi),
+                altitude: .pi / 2.0,
+                azimuth: 0,
+                timestamp: t * 0.24
+            )
+        }
+
+        // Monoline keeps constant radius across entire stroke
+        let monoline = PenStroke(points: points, colorHex: "#111827", width: 6.0, style: .monoline)
+        let monoRadii = PenStrokeProcessor.pointRadii(for: monoline)
+        XCTAssertEqual(monoRadii.count, points.count)
+        for r in monoRadii {
+            XCTAssertEqual(r, 3.0, accuracy: 0.001)
+        }
+        let monoGeom = PenStrokeProcessor.makeRenderGeometry(for: monoline)
+        XCTAssertFalse(monoGeom.isFilledRibbon)
+        XCTAssertFalse(monoGeom.cgPath.isEmpty)
+
+        // Ballpoint swells with pressure in the middle and tapers cleanly at open tips
+        let ballpoint = PenStroke(points: points, colorHex: "#2563EB", width: 6.0, style: .pen, pressureSensitivity: 0.85)
+        let bpRadii = PenStrokeProcessor.pointRadii(for: ballpoint)
+        XCTAssertGreaterThan(bpRadii[6], bpRadii[0])
+        XCTAssertGreaterThan(bpRadii[6], bpRadii[12])
+        let bpGeom = PenStrokeProcessor.makeRenderGeometry(for: ballpoint)
+        XCTAssertTrue(bpGeom.isFilledRibbon)
+        XCTAssertFalse(bpGeom.cgPath.isEmpty)
+
+        // Fountain pen modulates width by calligraphic nib direction as well as pressure
+        let downPoints = [
+            PenPoint(x: 50, y: 50, pressure: 0.6, timestamp: 0),
+            PenPoint(x: 90, y: 120, pressure: 0.6, timestamp: 0.08),
+            PenPoint(x: 130, y: 190, pressure: 0.6, timestamp: 0.16)
+        ]
+        let crossPoints = [
+            PenPoint(x: 50, y: 120, pressure: 0.6, timestamp: 0),
+            PenPoint(x: 95, y: 86, pressure: 0.6, timestamp: 0.08),
+            PenPoint(x: 140, y: 52, pressure: 0.6, timestamp: 0.16)
+        ]
+        let fountainDown = PenStroke(points: downPoints, colorHex: "#111827", width: 8.0, style: .fountain, pressureSensitivity: 0.9, isStraightLine: true)
+        let fountainCross = PenStroke(points: crossPoints, colorHex: "#111827", width: 8.0, style: .fountain, pressureSensitivity: 0.9, isStraightLine: true)
+        XCTAssertNotEqual(
+            PenStrokeProcessor.pointRadii(for: fountainDown)[1],
+            PenStrokeProcessor.pointRadii(for: fountainCross)[1]
+        )
+
+        // Graphite pencil widens and softens opacity when tilted vs upright
+        let uprightPts = points.map { var p = $0; p.altitude = 1.45; return p }
+        let tiltedPts = points.map { var p = $0; p.altitude = 0.32; return p }
+        let uprightPencil = PenStroke(points: uprightPts, colorHex: "#111827", width: 4.0, style: .pencil, pressureSensitivity: 0.8)
+        let tiltedPencil = PenStroke(points: tiltedPts, colorHex: "#111827", width: 4.0, style: .pencil, pressureSensitivity: 0.8)
+        XCTAssertGreaterThan(
+            PenStrokeProcessor.pointRadii(for: tiltedPencil)[6],
+            PenStrokeProcessor.pointRadii(for: uprightPencil)[6]
+        )
+        XCTAssertLessThan(
+            PenStrokeProcessor.effectiveOpacity(for: tiltedPencil),
+            PenStrokeProcessor.effectiveOpacity(for: uprightPencil)
+        )
+
+        // Single-tap dot and sharp 180-degree cusp generate valid non-empty ribbon paths
+        let singleDot = PenStroke(points: [PenPoint(x: 80, y: 80, pressure: 0.6)], colorHex: "#DC2626", width: 5.0, style: .pen)
+        XCTAssertFalse(PenStrokeProcessor.makeRenderGeometry(for: singleDot).cgPath.isEmpty)
+
+        let hairpin = PenStroke(
+            points: [
+                PenPoint(x: 20, y: 50, timestamp: 0.0),
+                PenPoint(x: 100, y: 50, timestamp: 0.05),
+                PenPoint(x: 25, y: 52, timestamp: 0.10)
+            ],
+            colorHex: "#111827",
+            width: 6.0,
+            style: .pen
+        )
+        XCTAssertFalse(PenStrokeProcessor.makeRenderGeometry(for: hairpin).cgPath.isEmpty)
+
+        // Dashed and dotted line styles keep the stroke unified and emit dash patterns
+        let dashed = PenStroke(points: points, colorHex: "#111827", width: 4.0, style: .pen, lineStyle: .dashed)
+        let dotted = PenStroke(points: points, colorHex: "#111827", width: 4.0, style: .pen, lineStyle: .dotted)
+        XCTAssertEqual(PenStrokeProcessor.makeRenderGeometry(for: dashed).dashPattern.count, 2)
+        XCTAssertEqual(PenStrokeProcessor.makeRenderGeometry(for: dotted).dashPattern.count, 2)
+    }
+
+    func testCustomPenStreamlineCornerPreservationAndEraserSplit() {
+        let prev = PenPoint(x: 100, y: 100, pressure: 0.5, timestamp: 0.0)
+        let slowTremor = PenPoint(x: 102, y: 101, pressure: 0.6, timestamp: 0.05) // 44 pt/s
+        let fastFlick = PenPoint(x: 160, y: 100, pressure: 0.6, timestamp: 0.02)  // 3000 pt/s
+
+        let dampedSlow = PenStrokeProcessor.streamlinedPoint(raw: slowTremor, previous: prev, strength: 0.75)
+        let trackedFast = PenStrokeProcessor.streamlinedPoint(raw: fastFlick, previous: prev, strength: 0.75)
+        let slowRatio = (dampedSlow.x - prev.x) / (slowTremor.x - prev.x)
+        let fastRatio = (trackedFast.x - prev.x) / (fastFlick.x - prev.x)
+        XCTAssertLessThan(slowRatio, fastRatio)
+
+        // Sharp right-angle corner is preserved by smoothFreehandPoints
+        let sharpCorner = [
+            PenPoint(x: 20, y: 20, timestamp: 0.0),
+            PenPoint(x: 120, y: 20, timestamp: 0.05),
+            PenPoint(x: 120, y: 120, timestamp: 0.10)
+        ]
+        let smoothedCorner = PenStrokeProcessor.smoothFreehandPoints(sharpCorner, strength: 0.8)
+        XCTAssertEqual(smoothedCorner[0].x, 20, accuracy: 0.01)
+        XCTAssertEqual(smoothedCorner[2].y, 120, accuracy: 0.01)
+        XCTAssertGreaterThan(smoothedCorner[1].x, 114.0)
+        XCTAssertLessThan(smoothedCorner[1].y, 26.0)
+
+        // Whole-stroke and Pixel-split erasing on PenStroke
+        let lineStroke = PenStroke(
+            points: (0...10).map { i in
+                PenPoint(x: 40 + Double(i) * 20, y: 100, pressure: 0.75, timestamp: Double(i) * 0.02)
+            },
+            colorHex: "#2563EB",
+            width: 6.0,
+            style: .fountain
+        )
+
+        let wholeErased = PenStrokeProcessor.eraseStrokes(
+            [lineStroke],
+            along: [CGPoint(x: 140, y: 100)],
+            style: .vector,
+            eraserRadius: 10
+        )
+        XCTAssertTrue(wholeErased.isEmpty)
+
+        let pixelSplit = PenStrokeProcessor.eraseStrokes(
+            [lineStroke],
+            along: [CGPoint(x: 140, y: 100)],
+            style: .bitmap,
+            eraserRadius: 12
+        )
+        XCTAssertEqual(pixelSplit.count, 2)
+        XCTAssertEqual(pixelSplit[0].style, .fountain)
+        XCTAssertEqual(pixelSplit[0].points[0].pressure, 0.75, accuracy: 0.01)
+    }
+
+    func testCustomPenShapeRecognition() {
+        // Nearly horizontal hand-drawn line snaps straight and axis-aligned
+        let linePts = (0...16).map { i -> PenPoint in
+            let t = Double(i) / 16.0
+            return PenPoint(x: 50 + t * 200, y: 120 + (i.isMultiple(of: 2) ? 1.5 : -1.5), timestamp: t * 0.2)
+        }
+        let lineStroke = PenStroke(points: linePts, colorHex: "#111827", width: 4.0, style: .pen)
+        let recognizedLine = ShapeAndInkProcessor.recognizePenShape(lineStroke)
+        XCTAssertNotNil(recognizedLine)
+        XCTAssertTrue(recognizedLine?.stroke.isStraightLine ?? false)
+        if let endY = recognizedLine?.stroke.points.last?.y, let startY = recognizedLine?.stroke.points.first?.y {
+            XCTAssertEqual(endY, startY, accuracy: 0.01)
+        }
+
+        // Hand-drawn circle snaps to smooth closed ellipse/circle
+        let circlePts = (0...36).map { i -> PenPoint in
+            let angle = (Double(i) / 36.0) * .pi * 2.0
+            return PenPoint(x: 180 + cos(angle) * 60, y: 180 + sin(angle) * 60, timestamp: Double(i) * 0.01)
+        }
+        let circleStroke = PenStroke(points: circlePts, colorHex: "#16A34A", width: 3.5, style: .pen)
+        let recognizedCircle = ShapeAndInkProcessor.recognizePenShape(circleStroke)
+        XCTAssertEqual(recognizedCircle?.kind, .ellipse)
+        XCTAssertGreaterThan(recognizedCircle?.stroke.points.count ?? 0, 40)
+    }
 }

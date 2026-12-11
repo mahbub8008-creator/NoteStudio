@@ -117,7 +117,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 context.coordinator.pendingSearchQuery = activeQuery
             }
             for (_, container) in context.coordinator.overlayContainers {
-                session.unregisterCanvas(container.canvasContainer.canvasView, singlePageView: container.canvasContainer)
+                session.unregisterPageView(container.canvasContainer)
             }
             context.coordinator.overlayContainers.removeAll()
             loadDocumentAsync(into: pdfView, coordinator: context.coordinator)
@@ -150,10 +150,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         coordinator.flushAllDirtyOverlayDrawings()
         coordinator.savePDFAnnotationsToDiskIfDirty()
         for (_, container) in coordinator.overlayContainers {
-            coordinator.parent.session.unregisterCanvas(
-                container.canvasContainer.canvasView,
-                singlePageView: container.canvasContainer
-            )
+            coordinator.parent.session.unregisterPageView(container.canvasContainer)
         }
         coordinator.overlayContainers.removeAll()
     }
@@ -421,8 +418,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             MainActor.assumeIsolated {
                 if let container = overlayView as? PDFPageOverlayContainer {
                     if container.canvasContainer.hasUnsavedDrawingChanges {
-                        try? NoteFileStore.shared.saveDrawing(
-                            container.canvasContainer.canvasView.drawing,
+                        try? NoteFileStore.shared.saveInkStrokes(
+                            container.canvasContainer.inkStrokes,
                             noteID: parent.note.id,
                             pageID: container.pageID
                         )
@@ -435,10 +432,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                         )
                     }
                     container.canvasContainer.markSaved()
-                    parent.session.unregisterCanvas(
-                        container.canvasContainer.canvasView,
-                        singlePageView: container.canvasContainer
-                    )
+                    parent.session.unregisterPageView(container.canvasContainer)
                     overlayContainers.removeValue(forKey: container.pageID)
                 }
             }
@@ -465,19 +459,23 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 return (noteID, payload)
             }
             container.canvasContainer.applySessionConfig(session: session, settings: settings, isDarkPaper: false)
+            if let currentScale = pdfView?.scaleFactor, currentScale.isFinite, currentScale > 0 {
+                container.canvasContainer.setRenderZoomScale(currentScale)
+            }
 
             if container.needsInitialLoad {
                 container.needsInitialLoad = false
-                container.canvasContainer.applyDrawing(NoteFileStore.shared.loadDrawing(noteID: noteID, pageID: pageID))
+                container.canvasContainer.applyInkStrokes(NoteFileStore.shared.loadInkStrokes(noteID: noteID, pageID: pageID))
                 container.canvasContainer.applyHighlights(NoteFileStore.shared.loadHighlights(noteID: noteID, pageID: pageID))
-                container.canvasContainer.onDrawingChanged = { drawing in
-                    try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
+                container.canvasContainer.onInkStrokesChanged = { strokes in
+                    try? NoteFileStore.shared.saveInkStrokes(strokes, noteID: noteID, pageID: pageID)
                 }
                 container.canvasContainer.onHighlightsChanged = { strokes in
                     try? NoteFileStore.shared.saveHighlights(strokes, noteID: noteID, pageID: pageID)
                 }
-                container.canvasContainer.onCanvasBecameActive = { [weak self] canvas in
-                    session.registerCanvas(canvas, singlePageView: container.canvasContainer, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
+                container.canvasContainer.onPageBecameActive = { [weak self, weak container] in
+                    guard let canvasContainer = container?.canvasContainer else { return }
+                    session.registerPageView(canvasContainer, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
                     self?.parent.onPaneFocused?()
                 }
                 container.canvasContainer.onDidEndUsingTool = {
@@ -487,9 +485,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                     session.toggleEraserFromPencilDoubleTap()
                 }
                 DispatchQueue.main.async {
-                    session.registerCanvas(
-                        container.canvasContainer.canvasView,
-                        singlePageView: container.canvasContainer,
+                    session.registerPageView(
+                        container.canvasContainer,
                         pencilOnly: settings.pencilOnlyDrawing,
                         makeActive: false
                     )
@@ -534,8 +531,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         func flushAllDirtyOverlayDrawings() {
             for (_, container) in overlayContainers {
                 if container.canvasContainer.hasUnsavedDrawingChanges {
-                    try? NoteFileStore.shared.saveDrawing(
-                        container.canvasContainer.canvasView.drawing,
+                    try? NoteFileStore.shared.saveInkStrokes(
+                        container.canvasContainer.inkStrokes,
                         noteID: parent.note.id,
                         pageID: container.pageID
                     )
@@ -827,6 +824,9 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 viewportAnchorY: anchorY
             )
             NoteFileStore.shared.saveViewState(state, for: parent.note.id)
+            for (_, container) in overlayContainers {
+                container.canvasContainer.setRenderZoomScale(scale)
+            }
         }
 
         @objc func handleAppWillBackground(_ notification: Notification) {

@@ -1118,10 +1118,11 @@ private struct PageThumbnailView: View {
                     template: pageMeta.templateOverride ?? note.template,
                     theme: note.theme
                 )
-                let drawing = NoteFileStore.shared.loadDrawing(noteID: note.id, pageID: pageMeta.id)
-                if !drawing.strokes.isEmpty {
-                    let inkImg = drawing.image(
-                        from: CGRect(origin: .zero, size: note.paperSize.size),
+                let inkStrokes = NoteFileStore.shared.loadInkStrokes(noteID: note.id, pageID: pageMeta.id)
+                if !inkStrokes.isEmpty {
+                    let inkImg = PenStrokeProcessor.renderImage(
+                        strokes: inkStrokes,
+                        in: CGRect(origin: .zero, size: note.paperSize.size),
                         scale: targetSize.width > 300 ? 1.0 : 0.5
                     )
                     Image(uiImage: inkImg)

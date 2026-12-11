@@ -50,6 +50,23 @@ final class SignatureStore {
     }
 
     @discardableResult
+    func saveSignature(from strokes: [PenStroke], name: String) throws -> SavedSignature {
+        try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        var rawBounds = CGRect.null
+        for s in strokes {
+            let b = s.boundingBox
+            if !b.isNull && !b.isEmpty {
+                rawBounds = rawBounds.union(b)
+            }
+        }
+        let cropRect = (rawBounds.isNull || rawBounds.isEmpty)
+            ? CGRect(x: 0, y: 0, width: 300, height: 120)
+            : rawBounds.insetBy(dx: -12, dy: -12)
+        let image = PenStrokeProcessor.renderImage(strokes: strokes, in: cropRect, scale: 3.0)
+        return try saveSignatureImage(image, name: name)
+    }
+
+    @discardableResult
     func saveSignature(from drawing: PKDrawing, name: String) throws -> SavedSignature {
         try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let rawBounds = drawing.bounds
@@ -57,6 +74,10 @@ final class SignatureStore {
             ? CGRect(x: 0, y: 0, width: 300, height: 120)
             : rawBounds.insetBy(dx: -12, dy: -12)
         let image = drawing.image(from: cropRect, scale: 3.0)
+        return try saveSignatureImage(image, name: name)
+    }
+
+    private func saveSignatureImage(_ image: UIImage, name: String) throws -> SavedSignature {
         guard let pngData = image.pngData() else {
             throw CocoaError(.fileWriteUnknown)
         }

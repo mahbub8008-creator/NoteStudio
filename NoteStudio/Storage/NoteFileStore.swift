@@ -151,6 +151,10 @@ final class NoteFileStore {
         pagesDirectory(for: noteID).appendingPathComponent("\(pageID.uuidString).pkdrawing")
     }
 
+    func inkURL(noteID: UUID, pageID: UUID) -> URL {
+        pagesDirectory(for: noteID).appendingPathComponent("\(pageID.uuidString).ink.json")
+    }
+
     func highlightsURL(noteID: UUID, pageID: UUID) -> URL {
         pagesDirectory(for: noteID).appendingPathComponent("\(pageID.uuidString).highlights.json")
     }
@@ -206,6 +210,37 @@ final class NoteFileStore {
             return
         }
         try drawing.dataRepresentation().write(to: url, options: .atomic)
+    }
+
+    // MARK: - Custom Pen Ink Strokes
+
+    func loadInkStrokes(noteID: UUID, pageID: UUID) -> [PenStroke] {
+        let url = inkURL(noteID: noteID, pageID: pageID)
+        if fm.fileExists(atPath: url.path),
+           let data = try? Data(contentsOf: url),
+           let strokes = try? decoder.decode([PenStroke].self, from: data) {
+            return strokes
+        }
+        // Seamless fallback migration for pages saved with legacy PencilKit .pkdrawing
+        let legacyDrawing = loadDrawing(noteID: noteID, pageID: pageID)
+        return PenStroke.fromLegacyPKDrawing(legacyDrawing)
+    }
+
+    func saveInkStrokes(_ strokes: [PenStroke], noteID: UUID, pageID: UUID) throws {
+        try ensureNoteDirectories(for: noteID)
+        let url = inkURL(noteID: noteID, pageID: pageID)
+        let legacyURL = drawingURL(noteID: noteID, pageID: pageID)
+        if fm.fileExists(atPath: legacyURL.path) {
+            try? fm.removeItem(at: legacyURL)
+        }
+        if strokes.isEmpty {
+            if fm.fileExists(atPath: url.path) {
+                try? fm.removeItem(at: url)
+            }
+            return
+        }
+        let data = try encoder.encode(strokes)
+        try data.write(to: url, options: .atomic)
     }
 
     // MARK: - Highlights
@@ -513,6 +548,7 @@ final class NoteFileStore {
     // MARK: - Page & Note Cleanup / Duplication
 
     func deletePageAssets(noteID: UUID, pageID: UUID) {
+        try? fm.removeItem(at: inkURL(noteID: noteID, pageID: pageID))
         try? fm.removeItem(at: drawingURL(noteID: noteID, pageID: pageID))
         try? fm.removeItem(at: highlightsURL(noteID: noteID, pageID: pageID))
         try? fm.removeItem(at: overlaysURL(noteID: noteID, pageID: pageID))
@@ -527,9 +563,20 @@ final class NoteFileStore {
 
     func duplicatePageAssets(noteID: UUID, sourcePageID: UUID, targetPageID: UUID) throws {
         try ensureNoteDirectories(for: noteID)
-        let srcDrawing = drawingURL(noteID: noteID, pageID: sourcePageID)
-        if fm.fileExists(atPath: srcDrawing.path) {
-            try fm.copyItem(at: srcDrawing, to: drawingURL(noteID: noteID, pageID: targetPageID))
+        let srcInk = inkURL(noteID: noteID, pageID: sourcePageID)
+        if fm.fileExists(atPath: srcInk.path) {
+            let sourceInk = loadInkStrokes(noteID: noteID, pageID: sourcePageID)
+            let duplicatedInk = sourceInk.map { stroke in
+                var copy = stroke
+                copy.id = UUID()
+                return copy
+            }
+            try saveInkStrokes(duplicatedInk, noteID: noteID, pageID: targetPageID)
+        } else {
+            let srcDrawing = drawingURL(noteID: noteID, pageID: sourcePageID)
+            if fm.fileExists(atPath: srcDrawing.path) {
+                try fm.copyItem(at: srcDrawing, to: drawingURL(noteID: noteID, pageID: targetPageID))
+            }
         }
         let sourceHighlights = loadHighlights(noteID: noteID, pageID: sourcePageID)
         if !sourceHighlights.isEmpty {

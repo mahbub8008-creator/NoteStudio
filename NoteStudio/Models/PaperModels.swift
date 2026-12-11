@@ -158,7 +158,7 @@ enum PaperTheme: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum InkLineStyle: String, Codable, CaseIterable, Identifiable {
+enum InkLineStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     case solid
     case dashed
     case dotted

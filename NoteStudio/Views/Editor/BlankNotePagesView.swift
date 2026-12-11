@@ -49,6 +49,7 @@ struct BlankNotePagesView: View {
                                     template: pageMeta.templateOverride ?? note.template,
                                     theme: note.theme,
                                     toolMode: toolMode,
+                                    zoomScale: zoomScale,
                                     cachedOverlays: overlaysByPage[pageMeta.id],
                                     settings: settings,
                                     session: session,
@@ -199,6 +200,7 @@ private struct BlankPageRepresentable: UIViewRepresentable {
     let template: PaperTemplate
     let theme: PaperTheme
     let toolMode: EditorToolMode
+    let zoomScale: CGFloat
     let cachedOverlays: PageOverlaysPayload?
     let settings: AppSettings
     let session: EditorSessionController
@@ -211,19 +213,20 @@ private struct BlankPageRepresentable: UIViewRepresentable {
         view.noteID = noteID
         view.showTemplateBackground = true
         view.applyTemplate(template, theme: theme)
-        view.applyDrawing(NoteFileStore.shared.loadDrawing(noteID: noteID, pageID: pageID))
+        view.applyInkStrokes(NoteFileStore.shared.loadInkStrokes(noteID: noteID, pageID: pageID))
         view.applyHighlights(NoteFileStore.shared.loadHighlights(noteID: noteID, pageID: pageID))
         view.snapshotOverlaysProvider = { [noteID, pageID, cachedOverlays] in
             (noteID, cachedOverlays ?? NoteFileStore.shared.loadOverlays(noteID: noteID, pageID: pageID))
         }
-        view.onDrawingChanged = { drawing in
-            try? NoteFileStore.shared.saveDrawing(drawing, noteID: noteID, pageID: pageID)
+        view.onInkStrokesChanged = { strokes in
+            try? NoteFileStore.shared.saveInkStrokes(strokes, noteID: noteID, pageID: pageID)
         }
         view.onHighlightsChanged = { strokes in
             try? NoteFileStore.shared.saveHighlights(strokes, noteID: noteID, pageID: pageID)
         }
-        view.onCanvasBecameActive = { canvas in
-            session.registerCanvas(canvas, singlePageView: view, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
+        view.onPageBecameActive = { [weak view] in
+            guard let view else { return }
+            session.registerPageView(view, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
             onPageActivated()
             onPaneFocused?()
         }
@@ -236,7 +239,7 @@ private struct BlankPageRepresentable: UIViewRepresentable {
         view.onDoubleTapFitToWindow = onDoubleTapFit
         configureBehavior(view)
         DispatchQueue.main.async {
-            session.registerCanvas(view.canvasView, singlePageView: view, pencilOnly: settings.pencilOnlyDrawing, makeActive: false)
+            session.registerPageView(view, pencilOnly: settings.pencilOnlyDrawing, makeActive: false)
         }
         return view
     }
@@ -247,8 +250,9 @@ private struct BlankPageRepresentable: UIViewRepresentable {
             (noteID, cachedOverlays ?? NoteFileStore.shared.loadOverlays(noteID: noteID, pageID: pageID))
         }
         uiView.onDoubleTapFitToWindow = onDoubleTapFit
-        uiView.onCanvasBecameActive = { canvas in
-            session.registerCanvas(canvas, singlePageView: uiView, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
+        uiView.onPageBecameActive = { [weak uiView] in
+            guard let uiView else { return }
+            session.registerPageView(uiView, pencilOnly: settings.pencilOnlyDrawing, makeActive: true)
             onPageActivated()
             onPaneFocused?()
         }
@@ -257,6 +261,7 @@ private struct BlankPageRepresentable: UIViewRepresentable {
 
     private func configureBehavior(_ view: SinglePageCanvasUIView) {
         view.applySessionConfig(session: session, settings: settings, isDarkPaper: theme.isDark)
+        view.setRenderZoomScale(zoomScale)
         view.isUserInteractionEnabled = (toolMode == .draw)
     }
 }

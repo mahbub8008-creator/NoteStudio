@@ -58,10 +58,21 @@ struct SettingsView: View {
                     Toggle("Auto-Return to Previous Tool After Erasing", isOn: $bindableSettings.autoDeselectEraser)
                     Toggle("Live Hover Size Ring", isOn: $bindableSettings.showHoverPreview)
                     Toggle("Auto-Shape Recognition (Hold Stroke)", isOn: $bindableSettings.autoShapeEnabled)
+                    Toggle("Straight-Line Pen Mode", isOn: $bindableSettings.penStraightLineMode)
 
                     VStack(alignment: .leading) {
                         HStack {
-                            Text("Ink Stabilization")
+                            Text("Pen Pressure & Dynamics")
+                            Spacer()
+                            Text("\(Int((settings.penPressureSensitivity * 100).rounded()))%")
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $bindableSettings.penPressureSensitivity, in: 0...1, step: 0.05)
+                    }
+
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Streamline Stabilization")
                             Spacer()
                             Text("\(Int(settings.stabilizationStrength * 100))%")
                                 .foregroundStyle(.secondary)

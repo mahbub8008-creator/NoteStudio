@@ -254,6 +254,14 @@ final class AppSettings {
         didSet { defaults.set(penWidth, forKey: Keys.penWidth) }
     }
 
+    var penPressureSensitivity: Double {
+        didSet { defaults.set(min(1.0, max(0.0, penPressureSensitivity)), forKey: Keys.penPressureSensitivity) }
+    }
+
+    var penStraightLineMode: Bool {
+        didSet { defaults.set(penStraightLineMode, forKey: Keys.penStraightLineMode) }
+    }
+
     var highlighterColorHex: String {
         didSet { defaults.set(highlighterColorHex, forKey: Keys.highlighterColorHex) }
     }
@@ -332,6 +340,8 @@ final class AppSettings {
         static let penStyle = "settings.penStyle"
         static let penColorHex = "settings.penColorHex"
         static let penWidth = "settings.penWidth"
+        static let penPressureSensitivity = "settings.penPressureSensitivity"
+        static let penStraightLineMode = "settings.penStraightLineMode"
         static let highlighterColorHex = "settings.highlighterColorHex"
         static let highlighterWidth = "settings.highlighterWidth"
         static let highlighterOpacity = "settings.highlighterOpacity"
@@ -503,6 +513,10 @@ final class AppSettings {
 
         self.penColorHex = AppSettings.loadNonEmptyString(from: defaults, key: Keys.penColorHex, default: "#111827")
         self.penWidth = AppSettings.loadDouble(from: defaults, key: Keys.penWidth, default: 3.5, range: 0.5...30.0)
+        self.penPressureSensitivity = AppSettings.loadDouble(from: defaults, key: Keys.penPressureSensitivity, default: 0.65, range: 0.0...1.0)
+        self.penStraightLineMode = defaults.object(forKey: Keys.penStraightLineMode) == nil
+            ? false
+            : defaults.bool(forKey: Keys.penStraightLineMode)
 
         self.highlighterColorHex = AppSettings.loadNonEmptyString(from: defaults, key: Keys.highlighterColorHex, default: "#FFE600")
         self.highlighterWidth = AppSettings.loadDouble(from: defaults, key: Keys.highlighterWidth, default: 20.0, range: 4.0...64.0)

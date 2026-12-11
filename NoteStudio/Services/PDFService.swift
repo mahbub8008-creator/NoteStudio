@@ -353,7 +353,7 @@ enum PDFService {
         let data = renderer.pdfData { ctx in
             for (idx, pageMeta) in pages.enumerated() {
                 autoreleasepool {
-                    let drawing = store.loadDrawing(noteID: note.id, pageID: pageMeta.id)
+                    let inkStrokes = store.loadInkStrokes(noteID: note.id, pageID: pageMeta.id)
                     let highlights = store.loadHighlights(noteID: note.id, pageID: pageMeta.id)
                     let overlays = store.loadOverlays(noteID: note.id, pageID: pageMeta.id)
 
@@ -390,10 +390,9 @@ enum PDFService {
                         drawHighlights(highlights, in: cg, isDarkPaper: isDarkPaper)
                     }
 
-                    // Draw PencilKit ink
-                    if !drawing.strokes.isEmpty {
-                        let inkImage = drawing.image(from: baseRect, scale: 2.0)
-                        inkImage.draw(in: baseRect)
+                    // Draw custom vector pen ink
+                    if !inkStrokes.isEmpty {
+                        PenStrokeProcessor.drawStrokes(inkStrokes, in: cg, clipBounds: baseRect)
                     }
 
                     // Draw overlays in order: Images -> Stickers -> StickyNotes -> TextBoxes -> Tape
@@ -415,6 +414,7 @@ enum PDFService {
         template: PaperTemplate? = nil,
         theme: PaperTheme = .white,
         highlights: [HighlightStroke] = [],
+        inkStrokes: [PenStroke] = [],
         drawing: PKDrawing = PKDrawing(),
         overlays: PageOverlaysPayload? = nil,
         noteID: UUID? = nil,
@@ -474,7 +474,9 @@ enum PDFService {
                 drawHighlights(highlights, in: cg, isDarkPaper: isDarkPaper)
             }
 
-            if !drawing.strokes.isEmpty {
+            if !inkStrokes.isEmpty {
+                PenStrokeProcessor.drawStrokes(inkStrokes, in: cg, clipBounds: clamped)
+            } else if !drawing.strokes.isEmpty {
                 let traits = UITraitCollection(userInterfaceStyle: isDarkPaper ? .dark : .light)
                 var inkImage: UIImage?
                 traits.performAsCurrent {
@@ -592,10 +594,14 @@ enum PDFService {
                 cg.restoreGState()
             }
 
-            let drawing = store.loadDrawing(noteID: noteID, pageID: firstPageID)
-            if !drawing.strokes.isEmpty {
-                let ink = drawing.image(from: CGRect(origin: .zero, size: sourceSize), scale: 1.0)
-                ink.draw(in: rect)
+            let inkStrokes = store.loadInkStrokes(noteID: noteID, pageID: firstPageID)
+            if !inkStrokes.isEmpty {
+                cg.saveGState()
+                let scaleX = thumbSize.width / max(1, sourceSize.width)
+                let scaleY = thumbSize.height / max(1, sourceSize.height)
+                cg.scaleBy(x: scaleX, y: scaleY)
+                PenStrokeProcessor.drawStrokes(inkStrokes, in: cg)
+                cg.restoreGState()
             }
         }
         try? store.saveThumbnail(image, noteID: noteID)

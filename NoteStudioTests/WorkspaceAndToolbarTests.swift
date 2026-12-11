@@ -615,20 +615,24 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         pageView.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
         pageView.layoutIfNeeded()
 
+        session.selectCanvasTool(.pen)
+        pageView.applySessionConfig(session: session, settings: settings, isDarkPaper: false)
+        XCTAssertTrue(pageView.isPenDrawingEnabled)
+
         session.selectCanvasTool(.lasso)
         session.lassoMode = .freeform
         pageView.applySessionConfig(session: session, settings: settings, isDarkPaper: false)
         XCTAssertFalse(pageView.boxLassoView.isHidden)
         XCTAssertTrue(pageView.boxLassoView.isUserInteractionEnabled)
         XCTAssertEqual(pageView.boxLassoView.lassoMode, .freeform)
-        XCTAssertFalse(pageView.canvasView.drawingGestureRecognizer.isEnabled)
+        XCTAssertFalse(pageView.isPenDrawingEnabled)
 
         session.lassoMode = .box
         pageView.applySessionConfig(session: session, settings: settings, isDarkPaper: false)
         XCTAssertFalse(pageView.boxLassoView.isHidden)
         XCTAssertTrue(pageView.boxLassoView.isUserInteractionEnabled)
         XCTAssertEqual(pageView.boxLassoView.lassoMode, .box)
-        XCTAssertFalse(pageView.canvasView.drawingGestureRecognizer.isEnabled)
+        XCTAssertFalse(pageView.isPenDrawingEnabled)
 
         // Render a PDF page whose top-left quadrant is red and the rest is white
         let pdfBounds = CGRect(x: 0, y: 0, width: 300, height: 400)
@@ -714,6 +718,120 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         let session2 = EditorSessionController(settings: settings2)
         XCTAssertEqual(session2.laserTrailDuration, 6.5, accuracy: 0.001)
         XCTAssertEqual(session2.laserSize, 5.0, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testCustomPenSettingsLassoTransformsAndSnapshotRendering() throws {
+        let suiteName = "NoteStudioTests.CustomPen.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings1 = AppSettings(defaults: defaults)
+        let session1 = EditorSessionController(settings: settings1)
+        session1.penStyle = .pencil
+        session1.penPressureSensitivity = 0.85
+        session1.penStraightLineMode = true
+
+        let settings2 = AppSettings(defaults: defaults)
+        let session2 = EditorSessionController(settings: settings2)
+        XCTAssertEqual(session2.penStyle, .pencil)
+        XCTAssertEqual(session2.penPressureSensitivity, 0.85, accuracy: 0.001)
+        XCTAssertTrue(session2.penStraightLineMode)
+
+        // Lasso selection, translate, scale (with proportional stroke width), recolor, duplicate, delete on PenStroke
+        let penStroke = PenStroke(
+            points: [PenPoint(x: 40, y: 40), PenPoint(x: 80, y: 40)],
+            colorHex: "#DC2626",
+            width: 8.0,
+            style: .pen
+        )
+        let marquee = CGRect(x: 30, y: 25, width: 70, height: 35)
+        let sel = BoxLassoSelectionEngine.selectPenStrokeIndices(in: [penStroke], marqueeRect: marquee)
+        XCTAssertEqual(sel, IndexSet(integer: 0))
+
+        let translated = BoxLassoSelectionEngine.translateSelection(
+            inkStrokes: [penStroke],
+            inkIndices: sel,
+            highlights: [],
+            highlightIndices: IndexSet(),
+            delta: CGSize(width: 20, height: 15)
+        )
+        XCTAssertEqual(translated.0[0].points[0].x, 60, accuracy: 0.01)
+        XCTAssertEqual(translated.0[0].points[0].y, 55, accuracy: 0.01)
+
+        let scaled = BoxLassoSelectionEngine.scaleSelection(
+            inkStrokes: translated.0,
+            inkIndices: sel,
+            highlights: [],
+            highlightIndices: IndexSet(),
+            anchor: CGPoint(x: 60, y: 55),
+            scaleX: 1.5,
+            scaleY: 1.5
+        )
+        XCTAssertEqual(scaled.0[0].width, 12.0, accuracy: 0.01)
+
+        let recolored = BoxLassoSelectionEngine.recolorSelection(
+            inkStrokes: scaled.0,
+            inkIndices: sel,
+            highlights: [],
+            highlightIndices: IndexSet(),
+            colorHex: "#FF0000"
+        )
+        XCTAssertEqual(recolored.0[0].colorHex, "#FF0000")
+
+        let duplicated = BoxLassoSelectionEngine.duplicateSelection(
+            inkStrokes: recolored.0,
+            inkIndices: sel,
+            highlights: [],
+            highlightIndices: IndexSet()
+        )
+        XCTAssertEqual(duplicated.inkStrokes.count, 2)
+
+        let deleted = BoxLassoSelectionEngine.deleteSelection(
+            inkStrokes: duplicated.inkStrokes,
+            inkIndices: duplicated.newInkIndices,
+            highlights: [],
+            highlightIndices: IndexSet()
+        )
+        XCTAssertEqual(deleted.0.count, 1)
+
+        // Render custom red PenStroke in top-left quadrant of SinglePageCanvasUIView and verify exact pixel output & undo/redo
+        let pageView = SinglePageCanvasUIView(pageID: UUID())
+        pageView.frame = CGRect(x: 0, y: 0, width: 240, height: 240)
+        pageView.applyTemplate(.blank, theme: .white)
+        let curvyRed = PenStroke(
+            points: (0...10).map { i in
+                PenPoint(x: 20 + Double(i) * 8, y: 40 + (i.isMultiple(of: 2) ? 1.0 : -1.0), pressure: 0.7, timestamp: Double(i) * 0.02)
+            },
+            colorHex: "#FF0000",
+            width: 14.0,
+            style: .monoline
+        )
+        pageView.applyInkStrokes([curvyRed])
+        pageView.layoutIfNeeded()
+        XCTAssertFalse(pageView.penCanvasView.contentBounds.isEmpty)
+
+        let shot = try XCTUnwrap(pageView.captureScreenshot(in: CGRect(x: 10, y: 10, width: 120, height: 120), scale: 2.0))
+        let cg = try XCTUnwrap(shot.cgImage)
+        // Stroke passes horizontally through (60, 40) -> local (50, 30) -> pixel (100, 60)
+        let inkPixel = sampleRGB(in: cg, x: 100, y: 60)
+        XCTAssertGreaterThan(inkPixel.r, 220)
+        XCTAssertLessThan(inkPixel.g, 35)
+        XCTAssertLessThan(inkPixel.b, 35)
+
+        // Background away from stroke at local (50, 100) -> pixel (100, 200) remains white
+        let bgPixel = sampleRGB(in: cg, x: 100, y: 200)
+        XCTAssertGreaterThan(bgPixel.r, 235)
+        XCTAssertGreaterThan(bgPixel.g, 235)
+        XCTAssertGreaterThan(bgPixel.b, 235)
+
+        // Snap last stroke straightens curvyRed and supports undo/redo
+        XCTAssertTrue(pageView.snapLastStroke())
+        XCTAssertTrue(pageView.inkStrokes[0].isStraightLine)
+        pageView.performUndo()
+        XCTAssertFalse(pageView.inkStrokes[0].isStraightLine)
+        pageView.performRedo()
+        XCTAssertTrue(pageView.inkStrokes[0].isStraightLine)
     }
 
     private func sampleRGB(in cgImage: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {

@@ -1,4 +1,3 @@
-import PencilKit
 import SwiftUI
 import UIKit
 
@@ -8,7 +7,7 @@ struct SignaturePadSheet: View {
 
     @State private var savedSignatures: [SavedSignature] = []
     @State private var signatureName = "My Signature"
-    @State private var canvasView = PKCanvasView()
+    @State private var padController = SignaturePadController()
 
     var body: some View {
         NavigationStack {
@@ -67,7 +66,7 @@ struct SignaturePadSheet: View {
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Button("Clear") {
-                            canvasView.drawing = PKDrawing()
+                            padController.clear()
                         }
                         .font(.caption.weight(.semibold))
                     }
@@ -75,7 +74,7 @@ struct SignaturePadSheet: View {
                     TextField("Signature label", text: $signatureName)
                         .textFieldStyle(.roundedBorder)
 
-                    SignatureCanvasRepresentable(canvasView: $canvasView)
+                    SignatureCanvasRepresentable(controller: padController)
                         .frame(height: 220)
                         .background(Color.white)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -113,10 +112,11 @@ struct SignaturePadSheet: View {
         }
     }
 
+    @MainActor
     private func saveAndInsert() {
-        let drawing = canvasView.drawing
-        guard !drawing.strokes.isEmpty else { return }
-        if let saved = try? SignatureStore.shared.saveSignature(from: drawing, name: signatureName),
+        let strokes = padController.strokes
+        guard !strokes.isEmpty else { return }
+        if let saved = try? SignatureStore.shared.saveSignature(from: strokes, name: signatureName),
            let data = SignatureStore.shared.imageData(for: saved) {
             onInsertSignatureData(data)
             dismiss()
@@ -124,16 +124,145 @@ struct SignaturePadSheet: View {
     }
 }
 
-private struct SignatureCanvasRepresentable: UIViewRepresentable {
-    @Binding var canvasView: PKCanvasView
+private final class SignaturePadController {
+    weak var hostView: SignaturePadUIView?
 
-    func makeUIView(context: Context) -> PKCanvasView {
-        canvasView.backgroundColor = .clear
-        canvasView.isOpaque = false
-        canvasView.drawingPolicy = .anyInput
-        canvasView.tool = PKInkingTool(.pen, color: .black, width: 3.5)
-        return canvasView
+    @MainActor
+    var strokes: [PenStroke] {
+        hostView?.penView.strokes ?? []
     }
 
-    func updateUIView(_ uiView: PKCanvasView, context: Context) {}
+    @MainActor
+    func clear() {
+        hostView?.clear()
+    }
+}
+
+private struct SignatureCanvasRepresentable: UIViewRepresentable {
+    let controller: SignaturePadController
+
+    func makeUIView(context: Context) -> SignaturePadUIView {
+        let view = SignaturePadUIView()
+        controller.hostView = view
+        return view
+    }
+
+    func updateUIView(_ uiView: SignaturePadUIView, context: Context) {
+        controller.hostView = uiView
+    }
+}
+
+private final class SignaturePadUIView: UIView {
+    let penView = CustomPenCanvasView()
+    private var activeTouch: UITouch?
+    private var startTimestamp: TimeInterval = 0
+    private var activePoints: [PenPoint] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isMultipleTouchEnabled = false
+
+        penView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(penView)
+        NSLayoutConstraint.activate([
+            penView.topAnchor.constraint(equalTo: topAnchor),
+            penView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            penView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            penView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func clear() {
+        activeTouch = nil
+        activePoints.removeAll()
+        penView.setStrokes([])
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard activeTouch == nil, let touch = touches.first else { return }
+        activeTouch = touch
+        startTimestamp = touch.timestamp
+        let pt = samplePoint(from: touch)
+        activePoints = [pt]
+        penView.setActiveStroke(makeStroke(points: activePoints))
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let tracked = activeTouch, touches.contains(tracked) else { return }
+        let coalesced = event?.coalescedTouches(for: tracked) ?? [tracked]
+        for sample in coalesced {
+            let raw = samplePoint(from: sample)
+            let filtered = activePoints.last.map {
+                PenStrokeProcessor.streamlinedPoint(raw: raw, previous: $0, strength: 0.25)
+            } ?? raw
+            if let last = activePoints.last, hypot(filtered.x - last.x, filtered.y - last.y) < 0.4 {
+                continue
+            }
+            activePoints.append(filtered)
+        }
+        var previewPts = activePoints
+        if let predicted = event?.predictedTouches(for: tracked), !predicted.isEmpty {
+            var prev = previewPts.last ?? samplePoint(from: tracked)
+            for pTouch in predicted.prefix(2) {
+                let next = PenStrokeProcessor.streamlinedPoint(raw: samplePoint(from: pTouch), previous: prev, strength: 0.35)
+                previewPts.append(next)
+                prev = next
+            }
+        }
+        penView.setActiveStroke(makeStroke(points: previewPts))
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let tracked = activeTouch, touches.contains(tracked) else { return }
+        let finalPt = samplePoint(from: tracked)
+        if let last = activePoints.last, hypot(finalPt.x - last.x, finalPt.y - last.y) >= 0.2 {
+            activePoints.append(finalPt)
+        }
+        let smoothed = PenStrokeProcessor.smoothFreehandPoints(activePoints, strength: 0.25)
+        activeTouch = nil
+        activePoints.removeAll()
+        penView.appendCommittedStroke(makeStroke(points: smoothed))
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let tracked = activeTouch, touches.contains(tracked) else { return }
+        activeTouch = nil
+        activePoints.removeAll()
+        penView.setActiveStroke(nil)
+    }
+
+    private func samplePoint(from touch: UITouch) -> PenPoint {
+        let loc = touch.preciseLocation(in: self)
+        let pressure = PenStrokeProcessor.normalizedPressure(
+            force: touch.force,
+            maximumPossibleForce: touch.maximumPossibleForce,
+            isPencil: touch.type == .pencil
+        )
+        return PenPoint(
+            loc,
+            pressure: pressure,
+            altitude: touch.type == .pencil ? Double(touch.altitudeAngle) : (.pi / 2.0),
+            azimuth: touch.type == .pencil ? Double(touch.azimuthAngle(in: self)) : 0.0,
+            timestamp: max(0.0, touch.timestamp - startTimestamp)
+        )
+    }
+
+    private func makeStroke(points: [PenPoint]) -> PenStroke {
+        PenStroke(
+            points: points,
+            colorHex: "#111827",
+            width: 3.2,
+            opacity: 1.0,
+            style: .fountain,
+            lineStyle: .solid,
+            pressureSensitivity: 0.72,
+            isStraightLine: false
+        )
+    }
 }

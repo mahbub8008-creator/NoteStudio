@@ -3,6 +3,144 @@ import Foundation
 import PencilKit
 
 enum ShapeAndInkProcessor {
+    // MARK: - Custom Pen Shape Recognition
+
+    enum RecognizedPenShapeKind: Equatable, Sendable {
+        case line(start: CGPoint, end: CGPoint)
+        case polygon
+        case ellipse
+    }
+
+    /// Recognizes a straight line, triangle, rectangle/quadrilateral, circle, or ellipse from a custom `PenStroke`.
+    static func recognizePenShape(_ stroke: PenStroke) -> (stroke: PenStroke, kind: RecognizedPenShapeKind)? {
+        let pts = PenStrokeProcessor.resampledPoints(for: stroke, step: 4.0)
+        guard pts.count >= 5, let first = pts.first, let last = pts.last else { return nil }
+
+        let chord = hypot(last.x - first.x, last.y - first.y)
+        let perimeter = polylineLength(pts)
+        guard perimeter >= 24 else { return nil }
+
+        let avgPressure = stroke.points.isEmpty
+            ? 0.5
+            : stroke.points.reduce(0.0) { $0 + $1.pressure } / Double(stroke.points.count)
+        let avgAltitude = stroke.points.isEmpty
+            ? (.pi / 2.0)
+            : stroke.points.reduce(0.0) { $0 + $1.altitude } / Double(stroke.points.count)
+
+        // 1) Straight line check (with +-6 deg horizontal/vertical axis snap)
+        if chord >= 24 {
+            let maxPerp = maxPerpendicularDistance(points: pts, from: first, to: last)
+            if maxPerp / chord <= 0.065, perimeter <= chord * 1.20 {
+                let startPt = stroke.points.first ?? PenPoint(first, pressure: avgPressure, altitude: avgAltitude)
+                let endPt = stroke.points.last ?? PenPoint(last, pressure: avgPressure, altitude: avgAltitude)
+                let linePts = PenStrokeProcessor.straightenedPoints(from: startPt, to: endPt, snapAxis: true)
+                var snapped = stroke
+                snapped.points = linePts
+                snapped.isStraightLine = true
+                let finalEnd = linePts.last?.cgPoint ?? last
+                return (snapped, .line(start: first, end: finalEnd))
+            }
+        }
+
+        // 2) Closed shape check
+        let closureDistance = hypot(last.x - first.x, last.y - first.y)
+        let maxDim = boundingBox(of: pts).size
+        let closureThreshold = max(24.0, max(maxDim.width, maxDim.height) * 0.35)
+        guard perimeter >= 70, closureDistance <= min(closureThreshold, perimeter * 0.25) else {
+            return nil
+        }
+
+        let epsilon = max(8.0, perimeter * 0.04)
+        let vertices = simplifyClosedPolygon(pts, epsilon: epsilon)
+
+        if vertices.count == 3 {
+            var snapped = stroke
+            snapped.points = closedPenPolygonPoints(vertices: vertices, pressure: avgPressure, altitude: avgAltitude)
+            snapped.isStraightLine = false
+            return (snapped, .polygon)
+        }
+
+        if vertices.count == 4 {
+            let rectVertices = snapToRectangleIfClose(vertices) ?? vertices
+            var snapped = stroke
+            snapped.points = closedPenPolygonPoints(vertices: rectVertices, pressure: avgPressure, altitude: avgAltitude)
+            snapped.isStraightLine = false
+            return (snapped, .polygon)
+        }
+
+        let box = boundingBox(of: pts)
+        let rx = box.width / 2.0
+        let ry = box.height / 2.0
+        if rx >= 10, ry >= 10 {
+            let cx = box.midX
+            let cy = box.midY
+            var errorSum: CGFloat = 0
+            for p in pts {
+                let nx = (p.x - cx) / rx
+                let ny = (p.y - cy) / ry
+                errorSum += abs(nx * nx + ny * ny - 1.0)
+            }
+            let meanError = errorSum / CGFloat(pts.count)
+            if meanError <= 0.22 {
+                let isCircle = abs(rx - ry) / max(rx, ry) < 0.16
+                let finalRx = isCircle ? (rx + ry) * 0.5 : rx
+                let finalRy = isCircle ? (rx + ry) * 0.5 : ry
+                var snapped = stroke
+                snapped.points = ellipsePenPoints(
+                    center: CGPoint(x: cx, y: cy),
+                    rx: finalRx,
+                    ry: finalRy,
+                    pressure: avgPressure,
+                    altitude: avgAltitude
+                )
+                snapped.isStraightLine = false
+                return (snapped, .ellipse)
+            }
+        }
+
+        return nil
+    }
+
+    private static func closedPenPolygonPoints(
+        vertices: [CGPoint],
+        pressure: Double,
+        altitude: Double
+    ) -> [PenPoint] {
+        guard vertices.count >= 3 else { return [] }
+        var out: [PenPoint] = []
+        var t: Double = 0
+        for idx in 0..<vertices.count {
+            let a = vertices[idx]
+            let b = vertices[(idx + 1) % vertices.count]
+            let steps = 8
+            for s in 0..<steps {
+                let u = CGFloat(s) / CGFloat(steps)
+                let pt = CGPoint(x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u)
+                out.append(PenPoint(pt, pressure: pressure, altitude: altitude, timestamp: t))
+                t += 0.01
+            }
+        }
+        if let first = vertices.first {
+            out.append(PenPoint(first, pressure: pressure, altitude: altitude, timestamp: t))
+        }
+        return out
+    }
+
+    private static func ellipsePenPoints(
+        center: CGPoint,
+        rx: CGFloat,
+        ry: CGFloat,
+        pressure: Double,
+        altitude: Double
+    ) -> [PenPoint] {
+        let steps = 64
+        return (0...steps).map { i in
+            let angle = (CGFloat(i) / CGFloat(steps)) * (.pi * 2.0)
+            let pt = CGPoint(x: center.x + cos(angle) * rx, y: center.y + sin(angle) * ry)
+            return PenPoint(pt, pressure: pressure, altitude: altitude, timestamp: Double(i) * 0.008)
+        }
+    }
+
     // MARK: - Shape Recognition (1.3)
 
     /// Inspects a hand-drawn stroke and returns a clean geometric replacement if it closely matches
