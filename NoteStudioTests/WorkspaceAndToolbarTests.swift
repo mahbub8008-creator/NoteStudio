@@ -834,6 +834,48 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertTrue(pageView.inkStrokes[0].isStraightLine)
     }
 
+    func testPenWidthPxConversionClampingAndPersistence() throws {
+        let suiteName = "NoteStudioTests.PenWidthPx.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings1 = AppSettings(defaults: defaults)
+        let session1 = EditorSessionController(settings: settings1)
+        XCTAssertEqual(session1.penWidthPx, 5.0, accuracy: 0.001)
+        XCTAssertEqual(session1.penWidth, 3.75, accuracy: 0.001)
+
+        session1.selectCanvasTool(.pen)
+        session1.penWidthPx = 8.0
+        XCTAssertEqual(session1.penWidth, 6.0, accuracy: 0.001)
+        let pkTool = try XCTUnwrap(session1.currentPKTool as? PKInkingTool)
+        XCTAssertEqual(pkTool.width, 6.0, accuracy: 0.01)
+
+        let session2 = EditorSessionController(settings: AppSettings(defaults: defaults))
+        XCTAssertEqual(session2.penWidthPx, 8.0, accuracy: 0.001)
+        XCTAssertEqual(session2.penWidth, 6.0, accuracy: 0.001)
+
+        session2.penWidthPx = 0.0
+        XCTAssertEqual(session2.penWidthPx, 1.0, accuracy: 0.001)
+        XCTAssertEqual(session2.penWidth, 0.75, accuracy: 0.001)
+
+        session2.penWidthPx = 99.0
+        XCTAssertEqual(session2.penWidthPx, 32.0, accuracy: 0.001)
+        XCTAssertEqual(session2.penWidth, 24.0, accuracy: 0.001)
+
+        session2.penWidthPx = .nan
+        XCTAssertEqual(session2.penWidthPx, 32.0, accuracy: 0.001)
+
+        defaults.set(0.5, forKey: "settings.penWidth")
+        let legacyMin = EditorSessionController(settings: AppSettings(defaults: defaults))
+        XCTAssertEqual(legacyMin.penWidthPx, 1.0, accuracy: 0.001)
+        XCTAssertEqual(legacyMin.penWidth, 0.75, accuracy: 0.001)
+
+        defaults.set(30.0, forKey: "settings.penWidth")
+        let legacyMax = EditorSessionController(settings: AppSettings(defaults: defaults))
+        XCTAssertEqual(legacyMax.penWidthPx, 32.0, accuracy: 0.001)
+        XCTAssertEqual(legacyMax.penWidth, 24.0, accuracy: 0.001)
+    }
+
     private func sampleRGB(in cgImage: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
         var pixel: [UInt8] = [0, 0, 0, 0]
         let colorSpace = CGColorSpaceCreateDeviceRGB()

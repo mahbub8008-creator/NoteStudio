@@ -250,6 +250,18 @@ final class AppSettings {
         didSet { defaults.set(penColorHex, forKey: Keys.penColorHex) }
     }
 
+    static let pointsPerPixel: Double = 0.75 // 96-DPI: 1 px = 72/96 pt
+    static let penWidthPxRange: ClosedRange<Double> = 1.0...32.0
+    static let defaultPenWidthPx: Double = 5.0
+
+    static var penWidthPtRange: ClosedRange<Double> {
+        (penWidthPxRange.lowerBound * pointsPerPixel)...(penWidthPxRange.upperBound * pointsPerPixel)
+    }
+
+    static var defaultPenWidthPt: Double {
+        defaultPenWidthPx * pointsPerPixel
+    }
+
     var penWidth: Double {
         didSet { defaults.set(penWidth, forKey: Keys.penWidth) }
     }
@@ -512,7 +524,12 @@ final class AppSettings {
         self.penStyle = CustomPenStyle(rawValue: penStyleRaw) ?? .pen
 
         self.penColorHex = AppSettings.loadNonEmptyString(from: defaults, key: Keys.penColorHex, default: "#111827")
-        self.penWidth = AppSettings.loadDouble(from: defaults, key: Keys.penWidth, default: 3.5, range: 0.5...30.0)
+        self.penWidth = AppSettings.loadDouble(
+            from: defaults,
+            key: Keys.penWidth,
+            default: AppSettings.defaultPenWidthPt,
+            range: AppSettings.penWidthPtRange
+        )
         self.penPressureSensitivity = AppSettings.loadDouble(from: defaults, key: Keys.penPressureSensitivity, default: 0.65, range: 0.0...1.0)
         self.penStraightLineMode = defaults.object(forKey: Keys.penStraightLineMode) == nil
             ? false

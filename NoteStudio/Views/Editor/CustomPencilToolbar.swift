@@ -30,7 +30,8 @@ struct CustomPencilToolbar: View {
     private let laserColors = ["#FF2D55", "#0EA5E9", "#22C55E", "#FACC15", "#A855F7"]
     private let tapeColors = ["#F59E0B", "#3B82F6", "#10B981", "#EC4899", "#8B5CF6"]
 
-    private let penWidths: [CGFloat] = [2.0, 4.0, 8.0]
+    private let penWidthsPx: [CGFloat] = [2.0, 5.0, 10.0]
+    private let laserWidths: [CGFloat] = [2.0, 4.0, 8.0]
     private let highlighterWidths: [CGFloat] = [12.0, 20.0, 32.0]
     private let eraserWidths: [CGFloat] = [10.0, 22.0, 42.0]
 
@@ -696,7 +697,7 @@ struct CustomPencilToolbar: View {
                 }
                 hairlineDivider(vertical: true)
                 HStack(spacing: 5 * s) {
-                    ForEach(penWidths, id: \.self) { w in
+                    ForEach(laserWidths, id: \.self) { w in
                         sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.laserSize - w) < 0.8) {
                             session.laserSize = w
                         }
@@ -805,9 +806,10 @@ struct CustomPencilToolbar: View {
                 }
                 hairlineDivider(vertical: true)
                 HStack(spacing: 5 * s) {
-                    ForEach(penWidths, id: \.self) { w in
-                        sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.penWidth - w) < 0.8) {
-                            session.penWidth = w
+                    ForEach(penWidthsPx, id: \.self) { px in
+                        let pt = px * CGFloat(AppSettings.pointsPerPixel)
+                        sizeDot(diameter: max(4.5, pt * 1.55), isSelected: abs(session.penWidthPx - px) < 0.8) {
+                            session.penWidthPx = px
                         }
                     }
                     compactIconButton(
@@ -881,7 +883,7 @@ struct CustomPencilToolbar: View {
                     set: { session.laserColorHex = $0 }
                 )
                 hairlineDivider(vertical: false)
-                ForEach(penWidths, id: \.self) { w in
+                ForEach(laserWidths, id: \.self) { w in
                     sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.laserSize - w) < 0.8) {
                         session.laserSize = w
                     }
@@ -939,9 +941,10 @@ struct CustomPencilToolbar: View {
                     set: { session.penColorHex = $0 }
                 )
                 hairlineDivider(vertical: false)
-                ForEach(penWidths, id: \.self) { w in
-                    sizeDot(diameter: max(4.5, w * 1.55), isSelected: abs(session.penWidth - w) < 0.8) {
-                        session.penWidth = w
+                ForEach(penWidthsPx, id: \.self) { px in
+                    let pt = px * CGFloat(AppSettings.pointsPerPixel)
+                    sizeDot(diameter: max(4.5, pt * 1.55), isSelected: abs(session.penWidthPx - px) < 0.8) {
+                        session.penWidthPx = px
                     }
                 }
                 compactIconButton(
@@ -1052,9 +1055,13 @@ struct CustomPencilToolbar: View {
                     HStack {
                         Text("Stroke Width")
                         Spacer()
-                        Text(String(format: "%.1f pt", session.penWidth)).foregroundStyle(.secondary)
+                        Text(String(format: "%.1f px", session.penWidthPx)).foregroundStyle(.secondary)
                     }
-                    Slider(value: $bindableSession.penWidth, in: 0.5...24, step: 0.5)
+                    Slider(
+                        value: $bindableSession.penWidthPx,
+                        in: CGFloat(AppSettings.penWidthPxRange.lowerBound)...CGFloat(AppSettings.penWidthPxRange.upperBound),
+                        step: 0.5
+                    )
                 }
 
                 if session.penStyle != .monoline {

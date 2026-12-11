@@ -34,7 +34,7 @@ final class SinglePageCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestu
     var activeTool: CustomCanvasTool = .pen
     var penStyle: CustomPenStyle = .pen
     var penColorHex: String = "#111827"
-    var penWidth: CGFloat = 3.5
+    var penWidth: CGFloat = CGFloat(AppSettings.defaultPenWidthPt)
     var penPressureSensitivity: Double = 0.65
     var penStraightLineMode: Bool = false
 

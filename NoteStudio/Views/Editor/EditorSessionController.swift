@@ -120,6 +120,18 @@ final class EditorSessionController {
         }
     }
 
+    var penWidthPx: CGFloat {
+        get {
+            let raw = Double(penWidth) / AppSettings.pointsPerPixel
+            return CGFloat(min(max(raw, AppSettings.penWidthPxRange.lowerBound), AppSettings.penWidthPxRange.upperBound))
+        }
+        set {
+            guard newValue.isFinite else { return }
+            let clamped = min(max(Double(newValue), AppSettings.penWidthPxRange.lowerBound), AppSettings.penWidthPxRange.upperBound)
+            penWidth = CGFloat(clamped * AppSettings.pointsPerPixel)
+        }
+    }
+
     var penPressureSensitivity: Double {
         didSet {
             let clamped = min(1.0, max(0.0, penPressureSensitivity))
