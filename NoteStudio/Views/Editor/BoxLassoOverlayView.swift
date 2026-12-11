@@ -26,6 +26,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     private let actionBar = UIView()
     private let colorRow = UIStackView()
     private let copyBtn = UIButton(type: .system)
+    private let separatorView = UIView()
     private var colorBtn: UIButton!
     private var dupBtn: UIButton!
     private var linkBtn: UIButton!
@@ -86,22 +87,22 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         addSubview(resizeHandleView)
 
         actionBar.backgroundColor = StudioTheme.uiSurfaceElevated
-        actionBar.layer.cornerRadius = 16
+        actionBar.layer.cornerRadius = 14
         actionBar.layer.borderWidth = 1.0
         actionBar.layer.shadowOpacity = 1.0
-        actionBar.layer.shadowRadius = 8
-        actionBar.layer.shadowOffset = CGSize(width: 0, height: 3)
+        actionBar.layer.shadowRadius = 6
+        actionBar.layer.shadowOffset = CGSize(width: 0, height: 2)
         actionBar.isHidden = true
 
         let mainStack = UIStackView()
         mainStack.axis = .vertical
-        mainStack.spacing = 6
+        mainStack.spacing = 5
         mainStack.alignment = .center
         mainStack.translatesAutoresizingMaskIntoConstraints = false
 
         let buttonsRow = UIStackView()
         buttonsRow.axis = .horizontal
-        buttonsRow.spacing = 6
+        buttonsRow.spacing = 4
         buttonsRow.alignment = .center
 
         copyBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -115,9 +116,18 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         linkBtn = makeBarButton(systemName: "link", tint: StudioTheme.uiTextPrimary, action: #selector(handleCreateLink))
         linkBtn.accessibilityLabel = "Link Selection"
         delBtn = makeBarButton(systemName: "trash", tint: .systemRed, action: #selector(handleDelete))
-        let doneBtn = makeBarButton(systemName: "xmark.circle.fill", tint: StudioTheme.uiTextSecondary, action: #selector(handleDone))
+        let doneBtn = makeBarButton(systemName: "xmark", tint: StudioTheme.uiTextSecondary, action: #selector(handleDone))
+        doneBtn.accessibilityLabel = "Close Selection"
+
+        separatorView.backgroundColor = StudioTheme.uiBorder
+        separatorView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            separatorView.widthAnchor.constraint(equalToConstant: 1),
+            separatorView.heightAnchor.constraint(equalToConstant: 16)
+        ])
 
         buttonsRow.addArrangedSubview(copyBtn)
+        buttonsRow.addArrangedSubview(separatorView)
         buttonsRow.addArrangedSubview(colorBtn)
         buttonsRow.addArrangedSubview(dupBtn)
         buttonsRow.addArrangedSubview(linkBtn)
@@ -162,10 +172,10 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
 
         actionBar.addSubview(mainStack)
         NSLayoutConstraint.activate([
-            mainStack.topAnchor.constraint(equalTo: actionBar.topAnchor, constant: 6),
-            mainStack.bottomAnchor.constraint(equalTo: actionBar.bottomAnchor, constant: -6),
-            mainStack.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: 10),
-            mainStack.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -10)
+            mainStack.topAnchor.constraint(equalTo: actionBar.topAnchor, constant: 5),
+            mainStack.bottomAnchor.constraint(equalTo: actionBar.bottomAnchor, constant: -5),
+            mainStack.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: 7),
+            mainStack.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -7)
         ])
 
         addSubview(actionBar)
@@ -175,12 +185,12 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
     private func applyCopyButtonStyle(copied: Bool) {
         var config = UIButton.Configuration.tinted()
         config.cornerStyle = .capsule
-        config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
-        config.imagePadding = 5
-        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 9, bottom: 4, trailing: 10)
+        config.imagePadding = 4
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
         config.image = UIImage(systemName: copied ? "checkmark" : "camera.viewfinder", withConfiguration: symbolConfig)
         var titleAttr = AttributedString(copied ? "Copied" : "Copy")
-        titleAttr.uiKit.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
+        titleAttr.uiKit.font = UIFont.systemFont(ofSize: 11.5, weight: .semibold)
         config.attributedTitle = titleAttr
         let tint = copied ? UIColor.systemGreen : StudioTheme.uiAccent
         config.baseForegroundColor = tint
@@ -200,6 +210,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         selectionLayer.strokeColor = resolvedAccent.cgColor
         actionBar.layer.borderColor = resolvedBorder.cgColor
         actionBar.layer.shadowColor = resolvedShadow.cgColor
+        separatorView.backgroundColor = resolvedBorder
         for swatch in colorRow.arrangedSubviews where swatch.layer.cornerRadius == 10 {
             swatch.layer.borderColor = resolvedBorder.cgColor
         }
@@ -305,6 +316,7 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         dupBtn.isHidden = !hasSelectedStrokes
         linkBtn.isHidden = !hasSelectedStrokes
         delBtn.isHidden = !hasSelectedStrokes
+        separatorView.isHidden = !hasSelectedStrokes
         if !hasSelectedStrokes {
             isColorPickerExpanded = false
         }
@@ -313,8 +325,8 @@ final class BoxLassoOverlayView: UIView, UIGestureRecognizerDelegate, UIColorPic
         actionBar.setNeedsLayout()
         actionBar.layoutIfNeeded()
         let barSize = actionBar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        let barW = max(112, barSize.width)
-        let barH = max(40, barSize.height)
+        let barW = ceil(barSize.width)
+        let barH = ceil(max(38, barSize.height))
 
         let preferredY = padded.minY - barH - 10
         let finalY: CGFloat
