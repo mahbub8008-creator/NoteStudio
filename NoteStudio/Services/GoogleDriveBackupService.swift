@@ -650,7 +650,7 @@ final class GoogleDriveAPIClient {
 // MARK: - Auth Presentation Context
 
 @MainActor
-private final class WebAuthPresentationProvider: NSObject, ASWebAuthenticationSessionPresentationContextProviding {
+private final class WebAuthPresentationProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         if let active = scenes.first(where: { $0.activationState == .foregroundActive }),
