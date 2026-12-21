@@ -308,7 +308,8 @@ struct MultiDocumentWorkspaceView: View {
                 FloatingToolbarContainer(
                     session: session,
                     topInset: topRowInset,
-                    topHorizontalClearance: (focusedNote?.kind == .pdf) ? 284 : 208
+                    topHorizontalClearance: (focusedNote?.kind == .pdf) ? 284 : 208,
+                    onInsertStickyNote: { focusedBridge.insertStickyNoteAction?() }
                 ) { snapped in
                     if !snapped {
                         alertMessage = "Draw a highlight stroke or a line, circle, triangle, or rectangle first, then tap Snap Shape (or hold Apple Pencil briefly at the end of a stroke)."
@@ -988,6 +989,8 @@ struct DocumentPaneView: View {
                         toolMode: session.toolMode,
                         tapeColorHex: session.tapeColorHex,
                         tapePattern: session.tapePattern,
+                        stickyNoteColorHex: session.stickyNoteColorHex,
+                        stickyNoteLined: session.stickyNoteLined,
                         overlaysByPage: $overlaysByPage,
                         currentPageIndex: $currentPageIndex,
                         zoomScale: $zoomScale,
@@ -1003,6 +1006,8 @@ struct DocumentPaneView: View {
                         toolMode: session.toolMode,
                         tapeColorHex: session.tapeColorHex,
                         tapePattern: session.tapePattern,
+                        stickyNoteColorHex: session.stickyNoteColorHex,
+                        stickyNoteLined: session.stickyNoteLined,
                         overlaysByPage: $overlaysByPage,
                         onPersistPageOverlays: persistOverlays(for:),
                         onPaneFocused: onFocused
@@ -1015,6 +1020,8 @@ struct DocumentPaneView: View {
                         toolMode: session.toolMode,
                         tapeColorHex: session.tapeColorHex,
                         tapePattern: session.tapePattern,
+                        stickyNoteColorHex: session.stickyNoteColorHex,
+                        stickyNoteLined: session.stickyNoteLined,
                         overlaysByPage: $overlaysByPage,
                         currentPageIndex: $currentPageIndex,
                         documentReloadToken: documentReloadToken,
@@ -1069,6 +1076,8 @@ struct DocumentPaneView: View {
             switch session.toolMode {
             case .text:
                 Label("Tap page to place text box", systemImage: "textbox")
+            case .stickyNote:
+                Label("Tap page to place sticky note • Drag to move • Tap chevron to collapse", systemImage: "note.text")
             case .tape:
                 Label("Drag to cover with study tape • Tap tape to reveal", systemImage: "rectangle.fill")
             case .formAndSelect:
@@ -1152,18 +1161,47 @@ struct DocumentPaneView: View {
         session.selectMode(.text)
     }
 
+    private func activePageSize() -> CGSize {
+        if note.kind == .whiteboard {
+            return overlaysByPage[activePageID]?.whiteboardSize ?? CGSize(width: 2400, height: 2400)
+        }
+        let base = note.paperSize.size
+        if note.pages.indices.contains(currentPageIndex) {
+            let rot = note.pages[currentPageIndex].rotation
+            if rot == 90 || rot == 270 {
+                return CGSize(width: base.height, height: base.width)
+            }
+        }
+        return base
+    }
+
     private func insertStickyNote() {
         var payload = loadPayloadForActivePage()
+        let size = StickyNoteOverlay.defaultSize
+        let pageBounds = activePageSize()
+        let stagger = CGFloat((payload.stickyNotes.count % 5) * 24)
+        let origin = StickyNoteOverlay.clampedOrigin(
+            CGPoint(x: 84 + stagger, y: 120 + stagger),
+            size: size,
+            in: pageBounds
+        )
         payload.stickyNotes.append(
             StickyNoteOverlay(
-                frame: CodableRect(x: 160, y: 180, width: 200, height: 170),
+                frame: CodableRect(
+                    x: Double(origin.x),
+                    y: Double(origin.y),
+                    width: Double(size.width),
+                    height: Double(size.height)
+                ),
                 title: "Sticky Note",
-                body: ""
+                body: "",
+                colorHex: session.stickyNoteColorHex,
+                isLined: session.stickyNoteLined,
+                isCollapsed: false
             )
         )
         overlaysByPage[activePageID] = payload
         persistOverlays(for: activePageID)
-        session.selectMode(.formAndSelect)
     }
 
     private func insertImage(data: Data, isSignature: Bool) {

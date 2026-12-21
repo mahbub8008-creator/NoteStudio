@@ -446,4 +446,43 @@ final class NoteFileStoreTests: XCTestCase {
         XCTAssertNil(legacyLoaded.viewportAnchorX)
         XCTAssertNil(legacyLoaded.viewportAnchorY)
     }
+
+    func testStickyNoteCollapsedRoundTripAndLegacyDecode() throws {
+        let noteID = UUID()
+        let pageID = UUID()
+        let collapsed = StickyNoteOverlay(
+            frame: CodableRect(x: 42, y: 88, width: 210, height: 170),
+            title: "Key Idea",
+            body: "Keep it simple",
+            colorHex: "#C7F9CC",
+            isLined: false,
+            isCollapsed: true
+        )
+
+        try store.saveOverlays(PageOverlaysPayload(stickyNotes: [collapsed]), noteID: noteID, pageID: pageID)
+        let loaded = store.loadOverlays(noteID: noteID, pageID: pageID)
+        XCTAssertEqual(loaded.stickyNotes.count, 1)
+        XCTAssertEqual(loaded.stickyNotes[0], collapsed)
+        XCTAssertTrue(loaded.stickyNotes[0].isCollapsed)
+
+        // Older saved sticky notes without isCollapsed default cleanly to false
+        let legacyJSON = """
+        {
+          "stickyNotes": [
+            {
+              "id": "\(UUID().uuidString)",
+              "frame": { "x": 16, "y": 24, "width": 200, "height": 150 },
+              "title": "Legacy Sticky",
+              "body": "Still loads",
+              "colorHex": "#FFF3A8",
+              "isLined": true
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(PageOverlaysPayload.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.stickyNotes.count, 1)
+        XCTAssertEqual(decoded.stickyNotes[0].title, "Legacy Sticky")
+        XCTAssertFalse(decoded.stickyNotes[0].isCollapsed)
+    }
 }

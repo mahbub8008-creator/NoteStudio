@@ -1,3 +1,4 @@
+import Observation
 import PDFKit
 import PencilKit
 import SwiftUI
@@ -12,6 +13,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
     let toolMode: EditorToolMode
     let tapeColorHex: String
     let tapePattern: TapePattern
+    var stickyNoteColorHex: String = StickyNoteOverlay.defaultColorHex
+    var stickyNoteLined: Bool = true
     @Binding var overlaysByPage: [UUID: PageOverlaysPayload]
     @Binding var currentPageIndex: Int
     let documentReloadToken: Int
@@ -388,6 +391,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         private var lastConfiguredToolMode: EditorToolMode?
         private var lastConfiguredTapeColor: String?
         private var lastConfiguredTapePattern: TapePattern?
+        private var lastConfiguredStickyColor: String?
+        private var lastConfiguredStickyLined: Bool?
         private var lastConfiguredOverlays: [UUID: PageOverlaysPayload] = [:]
 
         init(parent: PDFAnnotatedCanvasView) {
@@ -500,6 +505,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 toolMode: parent.toolMode,
                 tapeColorHex: parent.tapeColorHex,
                 tapePattern: parent.tapePattern,
+                stickyNoteColorHex: parent.stickyNoteColorHex,
+                stickyNoteLined: parent.stickyNoteLined,
                 onPayloadChange: { [weak self] updated in
                     self?.parent.overlaysByPage[pageID] = updated
                     self?.parent.onPersistPageOverlays(pageID)
@@ -513,6 +520,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 lastConfiguredToolMode != parent.toolMode ||
                 lastConfiguredTapeColor != parent.tapeColorHex ||
                 lastConfiguredTapePattern != parent.tapePattern ||
+                lastConfiguredStickyColor != parent.stickyNoteColorHex ||
+                lastConfiguredStickyLined != parent.stickyNoteLined ||
                 lastConfiguredOverlays != parent.overlaysByPage
 
             guard needsRefresh else { return }
@@ -520,6 +529,8 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             lastConfiguredToolMode = parent.toolMode
             lastConfiguredTapeColor = parent.tapeColorHex
             lastConfiguredTapePattern = parent.tapePattern
+            lastConfiguredStickyColor = parent.stickyNoteColorHex
+            lastConfiguredStickyLined = parent.stickyNoteLined
             lastConfiguredOverlays = parent.overlaysByPage
 
             for (pageID, container) in overlayContainers {
@@ -1082,6 +1093,11 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 if touch.view is UIControl || touch.view is UITextView || touch.view is UITextField {
                     return false
                 }
+                for container in overlayContainers.values where container.window != nil {
+                    if container.containsStickyNote(at: touch.location(in: container)) {
+                        return false
+                    }
+                }
             }
             return true
         }
@@ -1450,6 +1466,71 @@ private final class PDFSelectionTransferBox: @unchecked Sendable {
     }
 }
 
+@Observable
+@MainActor
+private final class PDFOverlayHostState {
+    var noteID: UUID
+    let pageID: UUID
+    let pageSize: CGSize
+    var payload: PageOverlaysPayload
+    var toolMode: EditorToolMode
+    var tapeColorHex: String
+    var tapePattern: TapePattern
+    var stickyNoteColorHex: String
+    var stickyNoteLined: Bool
+    @ObservationIgnored var onPayloadChange: ((PageOverlaysPayload) -> Void)?
+
+    init(
+        noteID: UUID,
+        pageID: UUID,
+        pageSize: CGSize,
+        payload: PageOverlaysPayload,
+        toolMode: EditorToolMode,
+        tapeColorHex: String,
+        tapePattern: TapePattern,
+        stickyNoteColorHex: String,
+        stickyNoteLined: Bool,
+        onPayloadChange: ((PageOverlaysPayload) -> Void)?
+    ) {
+        self.noteID = noteID
+        self.pageID = pageID
+        self.pageSize = pageSize
+        self.payload = payload
+        self.toolMode = toolMode
+        self.tapeColorHex = tapeColorHex
+        self.tapePattern = tapePattern
+        self.stickyNoteColorHex = stickyNoteColorHex
+        self.stickyNoteLined = stickyNoteLined
+        self.onPayloadChange = onPayloadChange
+    }
+}
+
+private struct PDFOverlayHostView: View {
+    let state: PDFOverlayHostState
+
+    var body: some View {
+        let _ = state.payload
+        OverlayCanvasLayer(
+            noteID: state.noteID,
+            pageID: state.pageID,
+            pageSize: state.pageSize,
+            payload: Binding(
+                get: { state.payload },
+                set: { newValue in
+                    state.payload = newValue
+                    state.onPayloadChange?(newValue)
+                }
+            ),
+            toolMode: state.toolMode,
+            tapeColorHex: state.tapeColorHex,
+            tapePattern: state.tapePattern,
+            stickyNoteColorHex: state.stickyNoteColorHex,
+            stickyNoteLined: state.stickyNoteLined,
+            onChanged: { }
+        )
+    }
+}
+
 final class PDFPageOverlayContainer: UIView {
     let pageID: UUID
     let pageSize: CGSize
@@ -1461,11 +1542,9 @@ final class PDFPageOverlayContainer: UIView {
     }
 
     private var overlayFrames: [CGRect] = []
-    private var hostingController: UIHostingController<OverlayCanvasLayer>?
-    private var lastPayload: PageOverlaysPayload?
-    private var lastToolMode: EditorToolMode?
-    private var lastTapeColorHex: String?
-    private var lastTapePattern: TapePattern?
+    private var stickyNoteHitRects: [CGRect] = []
+    private var overlayState: PDFOverlayHostState?
+    private var hostingController: UIHostingController<PDFOverlayHostView>?
 
     init(pageID: UUID, pageSize: CGSize) {
         self.pageID = pageID
@@ -1491,75 +1570,80 @@ final class PDFPageOverlayContainer: UIView {
         toolMode: EditorToolMode,
         tapeColorHex: String,
         tapePattern: TapePattern,
+        stickyNoteColorHex: String = StickyNoteOverlay.defaultColorHex,
+        stickyNoteLined: Bool = true,
         onPayloadChange: @escaping (PageOverlaysPayload) -> Void
     ) {
         self.toolMode = toolMode
         self.canvasContainer.noteID = noteID
         self.overlayFrames = collectFrames(from: payload)
+        self.stickyNoteHitRects = collectStickyNoteHitRects(from: payload)
 
         // Lazily instantiate SwiftUI OverlayCanvasLayer only when overlays exist or non-draw mode needs it.
         if payload.isEmpty && toolMode == .draw && hostingController == nil {
-            lastPayload = payload
-            lastToolMode = toolMode
-            lastTapeColorHex = tapeColorHex
-            lastTapePattern = tapePattern
             updateInteractionRouting()
             return
         }
 
-        if hostingController != nil,
-           lastPayload == payload,
-           lastToolMode == toolMode,
-           lastTapeColorHex == tapeColorHex,
-           lastTapePattern == tapePattern {
-            updateInteractionRouting()
-            return
+        let handleChange: (PageOverlaysPayload) -> Void = { [weak self] updated in
+            if let self {
+                self.overlayFrames = self.collectFrames(from: updated)
+                self.stickyNoteHitRects = self.collectStickyNoteHitRects(from: updated)
+                self.updateInteractionRouting()
+            }
+            onPayloadChange(updated)
         }
 
-        lastPayload = payload
-        lastToolMode = toolMode
-        lastTapeColorHex = tapeColorHex
-        lastTapePattern = tapePattern
-
-        let binding = Binding<PageOverlaysPayload>(
-            get: { payload },
-            set: { newValue in onPayloadChange(newValue) }
-        )
-
-        let rootView = OverlayCanvasLayer(
-            noteID: noteID,
-            pageID: pageID,
-            pageSize: pageSize,
-            payload: binding,
-            toolMode: toolMode,
-            tapeColorHex: tapeColorHex,
-            tapePattern: tapePattern,
-            onChanged: { }
-        )
-
-        if let hostingController {
-            hostingController.rootView = rootView
+        if let state = overlayState {
+            if state.noteID != noteID { state.noteID = noteID }
+            if state.payload != payload { state.payload = payload }
+            if state.toolMode != toolMode { state.toolMode = toolMode }
+            if state.tapeColorHex != tapeColorHex { state.tapeColorHex = tapeColorHex }
+            if state.tapePattern != tapePattern { state.tapePattern = tapePattern }
+            if state.stickyNoteColorHex != stickyNoteColorHex { state.stickyNoteColorHex = stickyNoteColorHex }
+            if state.stickyNoteLined != stickyNoteLined { state.stickyNoteLined = stickyNoteLined }
+            state.onPayloadChange = handleChange
         } else {
-            let host = UIHostingController(rootView: rootView)
+            let state = PDFOverlayHostState(
+                noteID: noteID,
+                pageID: pageID,
+                pageSize: pageSize,
+                payload: payload,
+                toolMode: toolMode,
+                tapeColorHex: tapeColorHex,
+                tapePattern: tapePattern,
+                stickyNoteColorHex: stickyNoteColorHex,
+                stickyNoteLined: stickyNoteLined,
+                onPayloadChange: handleChange
+            )
+            let host = UIHostingController(rootView: PDFOverlayHostView(state: state))
             host.view.backgroundColor = .clear
             host.view.frame = bounds
             host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             addSubview(host.view)
+            self.overlayState = state
             self.hostingController = host
         }
         updateInteractionRouting()
     }
 
+    func containsStickyNote(at point: CGPoint) -> Bool {
+        stickyNoteHitRects.contains { $0.contains(point) }
+    }
+
     private func updateInteractionRouting() {
         canvasContainer.isUserInteractionEnabled = (toolMode == .draw)
-        hostingController?.view.isUserInteractionEnabled = (toolMode != .draw)
+        hostingController?.view.isUserInteractionEnabled = (toolMode != .draw) || !stickyNoteHitRects.isEmpty
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         switch toolMode {
         case .draw:
+            if containsStickyNote(at: point), let hostView = hostingController?.view {
+                return hostView.hitTest(convert(point, to: hostView), with: event)
+            }
             return canvasContainer.hitTest(convert(point, to: canvasContainer), with: event)
-        case .text, .tape:
+        case .text, .stickyNote, .tape:
             return hostingController?.view.hitTest(convert(point, to: hostingController?.view ?? self), with: event)
         case .formAndSelect:
             let hitOverlay = overlayFrames.contains { $0.insetBy(dx: -14, dy: -14).contains(point) }
@@ -1570,11 +1654,18 @@ final class PDFPageOverlayContainer: UIView {
         }
     }
 
+    private func collectStickyNoteHitRects(from payload: PageOverlaysPayload) -> [CGRect] {
+        payload.stickyNotes.map { sticky in
+            let inset: CGFloat = sticky.isCollapsed ? -4 : -10
+            return sticky.displayRect.insetBy(dx: inset, dy: inset)
+        }
+    }
+
     private func collectFrames(from payload: PageOverlaysPayload) -> [CGRect] {
         var rects: [CGRect] = []
         rects.append(contentsOf: payload.images.map { $0.frame.cgRect })
         rects.append(contentsOf: payload.stickers.map { $0.frame.cgRect })
-        rects.append(contentsOf: payload.stickyNotes.map { $0.frame.cgRect })
+        rects.append(contentsOf: payload.stickyNotes.map { $0.displayRect })
         rects.append(contentsOf: payload.textBoxes.map { $0.frame.cgRect })
         rects.append(contentsOf: payload.tapeStrips.map { $0.frame.cgRect })
         rects.append(contentsOf: payload.links.map { $0.displayRect(in: payload) })

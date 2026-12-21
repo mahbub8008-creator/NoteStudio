@@ -876,6 +876,105 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertEqual(legacyMax.penWidth, 24.0, accuracy: 0.001)
     }
 
+    @MainActor
+    func testStickyNoteMovementCollapseResizeAndSettingsPersistence() throws {
+        let pageSize = CGSize(width: 600, height: 800)
+        var sticky = StickyNoteOverlay(
+            frame: CodableRect(x: 100, y: 120, width: 220, height: 184),
+            title: "Formulas",
+            body: "F = ma\nE = mc^2",
+            colorHex: "#FFF3A8",
+            isLined: true,
+            isCollapsed: false
+        )
+
+        // Freely moves anywhere on the page and clamps within page bounds
+        sticky.move(by: CGSize(width: 90, height: -40), within: pageSize)
+        XCTAssertEqual(sticky.frame.x, 190, accuracy: 0.01)
+        XCTAssertEqual(sticky.frame.y, 80, accuracy: 0.01)
+
+        sticky.move(by: CGSize(width: -500, height: 900), within: pageSize)
+        XCTAssertEqual(sticky.frame.x, 0, accuracy: 0.01)
+        XCTAssertEqual(sticky.frame.y, 800 - 184, accuracy: 0.01)
+
+        // Collapsing shrinks displayRect while preserving saved expanded size
+        sticky.toggleCollapsed(within: pageSize)
+        XCTAssertTrue(sticky.isCollapsed)
+        XCTAssertEqual(sticky.displayRect.size, StickyNoteOverlay.collapsedSize)
+        XCTAssertEqual(sticky.frame.width, 220, accuracy: 0.01)
+        XCTAssertEqual(sticky.frame.height, 184, accuracy: 0.01)
+
+        // Collapsed sticky note can be dragged right up to the far margin
+        sticky.move(by: CGSize(width: 600, height: 400), within: pageSize)
+        XCTAssertEqual(sticky.frame.x, Double(pageSize.width - StickyNoteOverlay.collapsedSize.width), accuracy: 0.01)
+        XCTAssertEqual(sticky.frame.y, Double(pageSize.height - StickyNoteOverlay.collapsedSize.height), accuracy: 0.01)
+
+        // Expanding from the far edge nudges back inside page bounds cleanly
+        sticky.toggleCollapsed(within: pageSize)
+        XCTAssertFalse(sticky.isCollapsed)
+        XCTAssertEqual(sticky.frame.x, Double(pageSize.width) - 220, accuracy: 0.01)
+        XCTAssertEqual(sticky.frame.y, Double(pageSize.height) - 184, accuracy: 0.01)
+
+        // Resizing respects minimum size and page bounds
+        sticky.resize(by: CGSize(width: -150, height: -150), within: pageSize)
+        XCTAssertEqual(sticky.frame.width, Double(StickyNoteOverlay.minExpandedSize.width), accuracy: 0.01)
+        XCTAssertEqual(sticky.frame.height, Double(StickyNoteOverlay.minExpandedSize.height), accuracy: 0.01)
+
+        // Collapsed display title falls back from title -> first body line -> default
+        XCTAssertEqual(sticky.collapsedDisplayTitle, "Formulas")
+        sticky.title = "   "
+        XCTAssertEqual(sticky.collapsedDisplayTitle, "F = ma")
+        sticky.body = "\n  "
+        XCTAssertEqual(sticky.collapsedDisplayTitle, "Sticky Note")
+
+        // PDF container detects sticky note hits in draw mode and tightens bounds when collapsed
+        let container = PDFPageOverlayContainer(pageID: UUID(), pageSize: pageSize)
+        let expandedSticky = StickyNoteOverlay(
+            frame: CodableRect(x: 40, y: 40, width: 200, height: 160),
+            title: "Hint",
+            body: "Check sign",
+            isCollapsed: false
+        )
+        container.updateOverlayPayload(
+            PageOverlaysPayload(stickyNotes: [expandedSticky]),
+            noteID: UUID(),
+            toolMode: .draw,
+            tapeColorHex: "#F59E0B",
+            tapePattern: .striped,
+            onPayloadChange: { _ in }
+        )
+        XCTAssertTrue(container.containsStickyNote(at: CGPoint(x: 120, y: 150)))
+        XCTAssertFalse(container.containsStickyNote(at: CGPoint(x: 400, y: 400)))
+
+        var collapsedSticky = expandedSticky
+        collapsedSticky.isCollapsed = true
+        container.updateOverlayPayload(
+            PageOverlaysPayload(stickyNotes: [collapsedSticky]),
+            noteID: UUID(),
+            toolMode: .draw,
+            tapeColorHex: "#F59E0B",
+            tapePattern: .striped,
+            onPayloadChange: { _ in }
+        )
+        XCTAssertTrue(container.containsStickyNote(at: CGPoint(x: 80, y: 55)))
+        XCTAssertFalse(container.containsStickyNote(at: CGPoint(x: 120, y: 150)))
+
+        // Sticky note tool mode & style defaults persist across restart
+        let suiteName = "NoteStudioTests.StickyPersist.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let session1 = EditorSessionController(settings: AppSettings(defaults: defaults))
+        session1.selectMode(.stickyNote)
+        session1.stickyNoteColorHex = "#CDE8FF"
+        session1.stickyNoteLined = false
+
+        let session2 = EditorSessionController(settings: AppSettings(defaults: defaults))
+        XCTAssertEqual(session2.toolMode, .stickyNote)
+        XCTAssertEqual(session2.stickyNoteColorHex, "#CDE8FF")
+        XCTAssertFalse(session2.stickyNoteLined)
+    }
+
     private func sampleRGB(in cgImage: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
         var pixel: [UInt8] = [0, 0, 0, 0]
         let colorSpace = CGColorSpaceCreateDeviceRGB()

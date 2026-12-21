@@ -11,6 +11,8 @@ struct WhiteboardCanvasView: View {
     let toolMode: EditorToolMode
     let tapeColorHex: String
     let tapePattern: TapePattern
+    let stickyNoteColorHex: String
+    let stickyNoteLined: Bool
     @Binding var overlaysByPage: [UUID: PageOverlaysPayload]
     let onPersistPageOverlays: (UUID) -> Void
     var onPaneFocused: (() -> Void)? = nil
@@ -24,6 +26,8 @@ struct WhiteboardCanvasView: View {
         toolMode: EditorToolMode,
         tapeColorHex: String,
         tapePattern: TapePattern,
+        stickyNoteColorHex: String = StickyNoteOverlay.defaultColorHex,
+        stickyNoteLined: Bool = true,
         overlaysByPage: Binding<[UUID: PageOverlaysPayload]>,
         onPersistPageOverlays: @escaping (UUID) -> Void,
         onPaneFocused: (() -> Void)? = nil
@@ -33,6 +37,8 @@ struct WhiteboardCanvasView: View {
         self.toolMode = toolMode
         self.tapeColorHex = tapeColorHex
         self.tapePattern = tapePattern
+        self.stickyNoteColorHex = stickyNoteColorHex
+        self.stickyNoteLined = stickyNoteLined
         self._overlaysByPage = overlaysByPage
         self.onPersistPageOverlays = onPersistPageOverlays
         self.onPaneFocused = onPaneFocused
@@ -67,6 +73,8 @@ struct WhiteboardCanvasView: View {
                 toolMode: toolMode,
                 tapeColorHex: tapeColorHex,
                 tapePattern: tapePattern,
+                stickyNoteColorHex: stickyNoteColorHex,
+                stickyNoteLined: stickyNoteLined,
                 settings: settings,
                 session: session,
                 canvasSize: $canvasSize,
@@ -115,6 +123,8 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
     let toolMode: EditorToolMode
     let tapeColorHex: String
     let tapePattern: TapePattern
+    let stickyNoteColorHex: String
+    let stickyNoteLined: Bool
     let settings: AppSettings
     let session: EditorSessionController
     @Binding var canvasSize: CGSize
@@ -135,7 +145,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         scroll.bouncesZoom = true
         scroll.backgroundColor = theme.backgroundColor
 
-        let container = UIView(frame: CGRect(origin: .zero, size: canvasSize))
+        let container = WhiteboardContainerView(frame: CGRect(origin: .zero, size: canvasSize))
         let pageView = SinglePageCanvasUIView(pageID: pageID)
         pageView.noteID = noteID
         pageView.frame = container.bounds
@@ -148,8 +158,11 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         overlayHost.view.backgroundColor = .clear
         overlayHost.view.frame = container.bounds
         overlayHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        overlayHost.view.isUserInteractionEnabled = (toolMode != .draw)
+        overlayHost.view.isUserInteractionEnabled = (toolMode != .draw) || !payload.stickyNotes.isEmpty
 
+        container.pageView = pageView
+        container.overlayView = overlayHost.view
+        container.updateRouting(toolMode: toolMode, payload: payload)
         container.addSubview(pageView)
         container.addSubview(overlayHost.view)
         scroll.addSubview(container)
@@ -235,9 +248,12 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         context.coordinator.parent = self
         scrollView.backgroundColor = theme.backgroundColor
 
-        if let container = context.coordinator.containerView, container.bounds.size != canvasSize {
-            container.frame = CGRect(origin: .zero, size: canvasSize)
-            scrollView.contentSize = canvasSize
+        if let container = context.coordinator.containerView {
+            if container.bounds.size != canvasSize {
+                container.frame = CGRect(origin: .zero, size: canvasSize)
+                scrollView.contentSize = canvasSize
+            }
+            container.updateRouting(toolMode: toolMode, payload: payload)
         }
         if let pageView = context.coordinator.pageView {
             pageView.applyTemplate(template, theme: theme)
@@ -245,7 +261,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
         }
         if let host = context.coordinator.overlayHost {
             host.rootView = makeOverlayView()
-            host.view.isUserInteractionEnabled = (toolMode != .draw)
+            host.view.isUserInteractionEnabled = (toolMode != .draw) || !payload.stickyNotes.isEmpty
         }
         if !context.coordinator.hasRestoredInitialViewport {
             context.coordinator.restoreInitialViewportIfNeeded(in: scrollView)
@@ -276,6 +292,8 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
             toolMode: toolMode,
             tapeColorHex: tapeColorHex,
             tapePattern: tapePattern,
+            stickyNoteColorHex: stickyNoteColorHex,
+            stickyNoteLined: stickyNoteLined,
             onChanged: onPersistOverlays
         )
     }
@@ -283,7 +301,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: WhiteboardScrollRepresentable
         weak var scrollView: UIScrollView?
-        weak var containerView: UIView?
+        weak var containerView: WhiteboardContainerView?
         weak var pageView: SinglePageCanvasUIView?
         weak var doubleTapGesture: UITapGestureRecognizer?
         var overlayHost: UIHostingController<OverlayCanvasLayer>?
@@ -424,7 +442,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
             let payload = parent.payload
             let overlayFrames =
                 payload.textBoxes.map { $0.frame.cgRect } +
-                payload.stickyNotes.map { $0.frame.cgRect } +
+                payload.stickyNotes.map { $0.displayRect } +
                 payload.images.map { $0.frame.cgRect } +
                 payload.stickers.map { $0.frame.cgRect } +
                 payload.tapeStrips.map { $0.frame.cgRect }
@@ -448,6 +466,9 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
             if gestureRecognizer === doubleTapGesture {
                 guard touch.type == .direct else { return false }
                 if touch.view is UIControl || touch.view is UITextView || touch.view is UITextField {
+                    return false
+                }
+                if let container = containerView, container.containsStickyNote(at: touch.location(in: container)) {
                     return false
                 }
             }
@@ -490,5 +511,40 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
             parent.payload = updated
             parent.onPersistOverlays()
         }
+    }
+}
+
+private final class WhiteboardContainerView: UIView {
+    weak var pageView: SinglePageCanvasUIView?
+    weak var overlayView: UIView?
+    private var toolMode: EditorToolMode = .draw
+    private var stickyNoteHitRects: [CGRect] = []
+
+    func updateRouting(toolMode: EditorToolMode, payload: PageOverlaysPayload) {
+        self.toolMode = toolMode
+        self.stickyNoteHitRects = payload.stickyNotes.map { sticky in
+            let inset: CGFloat = sticky.isCollapsed ? -4 : -10
+            return sticky.displayRect.insetBy(dx: inset, dy: inset)
+        }
+    }
+
+    func containsStickyNote(at point: CGPoint) -> Bool {
+        stickyNoteHitRects.contains { $0.contains(point) }
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if toolMode == .draw {
+            if containsStickyNote(at: point), let overlayView {
+                return overlayView.hitTest(convert(point, to: overlayView), with: event)
+            }
+            if let pageView {
+                return pageView.hitTest(convert(point, to: pageView), with: event)
+            }
+            return nil
+        }
+        if let overlayView {
+            return overlayView.hitTest(convert(point, to: overlayView), with: event)
+        }
+        return super.hitTest(point, with: event)
     }
 }

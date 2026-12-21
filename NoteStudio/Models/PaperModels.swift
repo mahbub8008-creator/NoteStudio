@@ -185,6 +185,7 @@ enum InkLineStyle: String, Codable, CaseIterable, Identifiable, Sendable {
 enum EditorToolMode: String, CaseIterable, Identifiable {
     case draw
     case text
+    case stickyNote
     case tape
     case formAndSelect
 
@@ -194,6 +195,7 @@ enum EditorToolMode: String, CaseIterable, Identifiable {
         switch self {
         case .draw: return "Draw"
         case .text: return "Text"
+        case .stickyNote: return "Sticky Note"
         case .tape: return "Tape"
         case .formAndSelect: return "Form / Read"
         }
@@ -203,6 +205,7 @@ enum EditorToolMode: String, CaseIterable, Identifiable {
         switch self {
         case .draw: return "pencil.tip"
         case .text: return "textbox"
+        case .stickyNote: return "note.text"
         case .tape: return "rectangle.fill"
         case .formAndSelect: return "hand.point.up.left"
         }

@@ -310,6 +310,14 @@ final class AppSettings {
         didSet { defaults.set(tapePattern.rawValue, forKey: Keys.tapePattern) }
     }
 
+    var stickyNoteColorHex: String {
+        didSet { defaults.set(stickyNoteColorHex, forKey: Keys.stickyNoteColorHex) }
+    }
+
+    var stickyNoteLined: Bool {
+        didSet { defaults.set(stickyNoteLined, forKey: Keys.stickyNoteLined) }
+    }
+
     var notesThumbnailSize: ThumbnailSize {
         didSet { defaults.set(notesThumbnailSize.rawValue, forKey: Keys.notesThumbnailSize) }
     }
@@ -389,6 +397,8 @@ final class AppSettings {
         static let laserColorHex = "settings.laserColorHex"
         static let tapeColorHex = "settings.tapeColorHex"
         static let tapePattern = "settings.tapePattern"
+        static let stickyNoteColorHex = "settings.stickyNoteColorHex"
+        static let stickyNoteLined = "settings.stickyNoteLined"
         static let notesThumbnailSize = "settings.notesThumbnailSize"
         static let pagesThumbnailSize = "settings.pagesThumbnailSize"
         static let googleDriveClientID = "settings.googleDriveClientID"
@@ -585,6 +595,15 @@ final class AppSettings {
 
         let tapePatternRaw = defaults.string(forKey: Keys.tapePattern) ?? TapePattern.striped.rawValue
         self.tapePattern = TapePattern(rawValue: tapePatternRaw) ?? .striped
+
+        self.stickyNoteColorHex = AppSettings.loadNonEmptyString(
+            from: defaults,
+            key: Keys.stickyNoteColorHex,
+            default: StickyNoteOverlay.defaultColorHex
+        )
+        self.stickyNoteLined = defaults.object(forKey: Keys.stickyNoteLined) == nil
+            ? true
+            : defaults.bool(forKey: Keys.stickyNoteLined)
 
         let notesThumbRaw = defaults.string(forKey: Keys.notesThumbnailSize) ?? ThumbnailSize.medium.rawValue
         self.notesThumbnailSize = ThumbnailSize(rawValue: notesThumbRaw) ?? .medium

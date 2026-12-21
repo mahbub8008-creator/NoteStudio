@@ -799,44 +799,114 @@ enum PDFService {
     }
 
     private static func drawStickyNote(_ sticky: StickyNoteOverlay, context: CGContext) {
+        let paperColor = UIColor(hex: sticky.colorHex)
+        let isLight = paperColor.isLightColor
+        let primaryInk = isLight ? UIColor(hex: "#1E293B") : UIColor(hex: "#F8FAFC")
+        let secondaryInk = isLight ? UIColor(hex: "#334155") : UIColor(hex: "#E2E8F0")
+        let headerTint = isLight ? UIColor.black.withAlphaComponent(0.065) : UIColor.white.withAlphaComponent(0.10)
+        let lineTint = isLight ? UIColor.black.withAlphaComponent(0.09) : UIColor.white.withAlphaComponent(0.14)
+
+        let truncatedStyle = NSMutableParagraphStyle()
+        truncatedStyle.lineBreakMode = .byTruncatingTail
+
+        if sticky.isCollapsed {
+            let rect = sticky.displayRect
+            context.saveGState()
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 9)
+            paperColor.setFill()
+            path.fill()
+
+            context.saveGState()
+            path.addClip()
+            drawStickyDogEar(in: rect, foldSize: 8, fillColor: headerTint, context: context)
+            context.restoreGState()
+
+            primaryInk.withAlphaComponent(0.20).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
+                .foregroundColor: primaryInk,
+                .paragraphStyle: truncatedStyle
+            ]
+            NSString(string: sticky.collapsedDisplayTitle).draw(
+                in: CGRect(x: rect.minX + 10, y: rect.minY + 9, width: max(0, rect.width - 20), height: 18),
+                withAttributes: titleAttrs
+            )
+            context.restoreGState()
+            return
+        }
+
         let rect = sticky.frame.cgRect
+        let headerHeight: CGFloat = min(34, rect.height)
         context.saveGState()
-        let path = UIBezierPath(roundedRect: rect, cornerRadius: 8)
-        UIColor(hex: sticky.colorHex).setFill()
+        let path = UIBezierPath(roundedRect: rect, cornerRadius: 10)
+        paperColor.setFill()
         path.fill()
-        UIColor.black.withAlphaComponent(0.12).setStroke()
-        path.lineWidth = 1
-        path.stroke()
+
+        context.saveGState()
+        path.addClip()
+
+        headerTint.setFill()
+        context.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: headerHeight))
+
+        context.setStrokeColor(primaryInk.withAlphaComponent(0.12).cgColor)
+        context.setLineWidth(0.75)
+        context.move(to: CGPoint(x: rect.minX, y: rect.minY + headerHeight))
+        context.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + headerHeight))
+        context.strokePath()
 
         if sticky.isLined {
-            context.setStrokeColor(UIColor.black.withAlphaComponent(0.08).cgColor)
+            context.setStrokeColor(lineTint.cgColor)
             context.setLineWidth(0.75)
-            var y = rect.minY + 34
-            while y < rect.maxY - 8 {
-                context.move(to: CGPoint(x: rect.minX + 8, y: y))
-                context.addLine(to: CGPoint(x: rect.maxX - 8, y: y))
-                y += 18
+            var y = rect.minY + headerHeight + 24
+            while y < rect.maxY - 6 {
+                context.move(to: CGPoint(x: rect.minX + 10, y: y))
+                context.addLine(to: CGPoint(x: rect.maxX - 10, y: y))
+                y += 20
             }
             context.strokePath()
         }
 
+        drawStickyDogEar(in: rect, foldSize: 15, fillColor: headerTint, context: context)
+        context.restoreGState()
+
+        primaryInk.withAlphaComponent(0.18).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+
         let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.boldSystemFont(ofSize: 13),
-            .foregroundColor: UIColor(hex: "#1F2937")
+            .font: UIFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: primaryInk,
+            .paragraphStyle: truncatedStyle
         ]
         NSString(string: sticky.title).draw(
-            in: CGRect(x: rect.minX + 10, y: rect.minY + 8, width: rect.width - 20, height: 18),
+            in: CGRect(x: rect.minX + 10, y: rect.minY + 9, width: max(0, rect.width - 20), height: 18),
             withAttributes: titleAttrs
         )
 
         let bodyAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 12),
-            .foregroundColor: UIColor(hex: "#374151")
+            .font: UIFont.systemFont(ofSize: 12.5),
+            .foregroundColor: secondaryInk
         ]
         NSString(string: sticky.body).draw(
-            in: CGRect(x: rect.minX + 10, y: rect.minY + 30, width: rect.width - 20, height: max(0, rect.height - 38)),
+            in: CGRect(x: rect.minX + 10, y: rect.minY + headerHeight + 6, width: max(0, rect.width - 20), height: max(0, rect.height - headerHeight - 14)),
             withAttributes: bodyAttrs
         )
+        context.restoreGState()
+    }
+
+    private static func drawStickyDogEar(in rect: CGRect, foldSize: CGFloat, fillColor: UIColor, context: CGContext) {
+        let f = min(foldSize, min(rect.width, rect.height) * 0.45)
+        context.saveGState()
+        context.setFillColor(fillColor.cgColor)
+        context.beginPath()
+        context.move(to: CGPoint(x: rect.maxX - f, y: rect.maxY))
+        context.addLine(to: CGPoint(x: rect.maxX - f, y: rect.maxY - f))
+        context.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - f))
+        context.closePath()
+        context.fillPath()
         context.restoreGState()
     }
 

@@ -13,6 +13,7 @@ struct CustomPencilToolbar: View {
     var onDragChanged: ((CGSize) -> Void)? = nil
     var onDragEnded: ((CGSize) -> Void)? = nil
     var onDragCancelled: (() -> Void)? = nil
+    var onInsertStickyNote: (() -> Void)? = nil
     let onSnapFeedback: (Bool) -> Void
 
     @GestureState private var isDragGestureActive = false
@@ -22,6 +23,7 @@ struct CustomPencilToolbar: View {
     @State private var showEraserPopover = false
     @State private var showLassoPopover = false
     @State private var showLaserPopover = false
+    @State private var showStickyNotePopover = false
     @State private var showTapePopover = false
     @State private var showToolbarSizePopover = false
 
@@ -47,7 +49,7 @@ struct CustomPencilToolbar: View {
 
     private var hasContextRow: Bool {
         switch session.toolMode {
-        case .draw, .tape:
+        case .draw, .stickyNote, .tape:
             return true
         case .text, .formAndSelect:
             return false
@@ -136,7 +138,7 @@ struct CustomPencilToolbar: View {
     private var expandedBar: some View {
         Group {
             if isVertical {
-                if maxAvailableSize.height >= 440 * s {
+                if maxAvailableSize.height >= 476 * s {
                     verticalPillBody
                         .fixedSize()
                 } else {
@@ -146,7 +148,7 @@ struct CustomPencilToolbar: View {
                     .frame(maxHeight: maxAvailableSize.height)
                 }
             } else {
-                if maxAvailableSize.width >= 420 * s {
+                if maxAvailableSize.width >= 456 * s {
                     horizontalPillBody
                         .fixedSize()
                 } else {
@@ -455,6 +457,36 @@ struct CustomPencilToolbar: View {
         }
 
         Button {
+            if session.toolMode == .stickyNote {
+                showStickyNotePopover = true
+            } else {
+                session.selectMode(.stickyNote)
+            }
+        } label: {
+            VStack(spacing: 1.5 * s) {
+                Image(systemName: "note.text")
+                    .font(.system(size: 13.5 * s, weight: .semibold))
+                RoundedRectangle(cornerRadius: 1 * s)
+                    .fill(Color(hex: session.stickyNoteColorHex))
+                    .frame(width: 12 * s, height: 2.5 * s)
+                    .overlay(RoundedRectangle(cornerRadius: 1 * s).stroke(StudioTheme.border, lineWidth: 0.6))
+            }
+            .frame(width: 30 * s, height: 30 * s)
+            .background(session.toolMode == .stickyNote ? StudioTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8 * s))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8 * s)
+                    .stroke(session.toolMode == .stickyNote ? StudioTheme.accentBorder : Color.clear, lineWidth: 1)
+            )
+            .foregroundStyle(session.toolMode == .stickyNote ? StudioTheme.accent : StudioTheme.textPrimary)
+            .contentShape(RoundedRectangle(cornerRadius: 8 * s))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Sticky Note")
+        .popover(isPresented: $showStickyNotePopover, arrowEdge: popoverArrowEdge) {
+            stickyNotePopover
+        }
+
+        Button {
             if session.toolMode == .tape {
                 showTapePopover = true
             } else {
@@ -627,7 +659,34 @@ struct CustomPencilToolbar: View {
     @ViewBuilder
     private var horizontalContextRow: some View {
         HStack(spacing: 8 * s) {
-            if session.toolMode == .tape {
+            if session.toolMode == .stickyNote {
+                HStack(spacing: 7 * s) {
+                    ForEach(StickyNoteOverlay.palette, id: \.self) { hex in
+                        colorDot(hex: hex, isSelected: session.stickyNoteColorHex.uppercased() == hex.uppercased()) {
+                            session.stickyNoteColorHex = hex
+                        }
+                    }
+                    inlineColorPickerButton(
+                        get: { session.stickyNoteColorHex },
+                        set: { session.stickyNoteColorHex = $0 }
+                    )
+                }
+                hairlineDivider(vertical: true)
+                HStack(spacing: 4 * s) {
+                    compactChip("Lined", isSelected: session.stickyNoteLined) {
+                        session.stickyNoteLined.toggle()
+                    }
+                    if let onInsertStickyNote {
+                        compactPillButton(
+                            title: "Add",
+                            systemImage: "plus",
+                            isSelected: true
+                        ) {
+                            onInsertStickyNote()
+                        }
+                    }
+                }
+            } else if session.toolMode == .tape {
                 HStack(spacing: 7 * s) {
                     ForEach(tapeColors.prefix(4), id: \.self) { hex in
                         colorDot(hex: hex, isSelected: session.tapeColorHex == hex) {
@@ -838,7 +897,36 @@ struct CustomPencilToolbar: View {
     @ViewBuilder
     private var verticalContextColumn: some View {
         VStack(spacing: 7 * s) {
-            if session.toolMode == .tape {
+            if session.toolMode == .stickyNote {
+                ForEach(StickyNoteOverlay.palette.prefix(4), id: \.self) { hex in
+                    colorDot(hex: hex, isSelected: session.stickyNoteColorHex.uppercased() == hex.uppercased()) {
+                        session.stickyNoteColorHex = hex
+                    }
+                }
+                inlineColorPickerButton(
+                    get: { session.stickyNoteColorHex },
+                    set: { session.stickyNoteColorHex = $0 }
+                )
+                hairlineDivider(vertical: false)
+                compactIconButton(
+                    systemName: "line.3.horizontal",
+                    label: "Ruled Sticky Lines",
+                    isSelected: session.stickyNoteLined,
+                    size: CGSize(width: 24, height: 24)
+                ) {
+                    session.stickyNoteLined.toggle()
+                }
+                if let onInsertStickyNote {
+                    compactIconButton(
+                        systemName: "plus",
+                        label: "Add Sticky Note",
+                        isSelected: true,
+                        size: CGSize(width: 24, height: 24)
+                    ) {
+                        onInsertStickyNote()
+                    }
+                }
+            } else if session.toolMode == .tape {
                 ForEach(tapeColors.prefix(4), id: \.self) { hex in
                     colorDot(hex: hex, isSelected: session.tapeColorHex == hex) {
                         session.tapeColorHex = hex
@@ -1360,6 +1448,48 @@ struct CustomPencilToolbar: View {
         return String(format: "%.1fs", clamped)
     }
 
+    private var stickyNotePopover: some View {
+        @Bindable var bindableSession = session
+        return Form {
+            Section("Sticky Note Color") {
+                HStack(spacing: 12) {
+                    ForEach(StickyNoteOverlay.palette, id: \.self) { hex in
+                        colorDot(hex: hex, isSelected: session.stickyNoteColorHex.uppercased() == hex.uppercased()) {
+                            session.stickyNoteColorHex = hex
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                ColorPicker(
+                    "Custom Color",
+                    selection: customColorBinding(get: { session.stickyNoteColorHex }, set: { session.stickyNoteColorHex = $0 }),
+                    supportsOpacity: false
+                )
+                recentCustomColorsRow(selectedHex: session.stickyNoteColorHex) { hex in
+                    session.stickyNoteColorHex = hex
+                }
+            }
+
+            Section("Style") {
+                Toggle("Ruled Lines", isOn: $bindableSession.stickyNoteLined)
+                if let onInsertStickyNote {
+                    Button {
+                        showStickyNotePopover = false
+                        onInsertStickyNote()
+                    } label: {
+                        Label("Add Sticky Note to Page", systemImage: "plus.circle.fill")
+                    }
+                }
+                Text("Tap anywhere on a page to place a sticky note. Drag its header or collapsed tab to move it freely, and tap the chevron to collapse or expand.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(StudioTheme.canvas)
+        .frame(width: 310, height: 340)
+    }
+
     private var tapePopover: some View {
         @Bindable var bindableSession = session
         return Form {
@@ -1479,6 +1609,7 @@ struct CustomPencilToolbar: View {
             case .laser: return "laser.burst"
             }
         case .text: return "textbox"
+        case .stickyNote: return "note.text"
         case .tape: return "rectangle.fill"
         case .formAndSelect: return "hand.point.up.left"
         }
@@ -1493,6 +1624,7 @@ struct CustomPencilToolbar: View {
             case .laser: return Color(hex: session.laserColorHex)
             case .eraser, .lasso: return nil
             }
+        case .stickyNote: return Color(hex: session.stickyNoteColorHex)
         case .tape: return Color(hex: session.tapeColorHex)
         case .text, .formAndSelect: return nil
         }

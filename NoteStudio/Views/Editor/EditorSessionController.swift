@@ -271,6 +271,18 @@ final class EditorSessionController {
         }
     }
 
+    var stickyNoteColorHex: String {
+        didSet {
+            settings.stickyNoteColorHex = stickyNoteColorHex
+        }
+    }
+
+    var stickyNoteLined: Bool {
+        didSet {
+            settings.stickyNoteLined = stickyNoteLined
+        }
+    }
+
     var customColors: [String]
 
     var isRulerActive: Bool = false {
@@ -310,6 +322,8 @@ final class EditorSessionController {
         self.laserTrailDuration = settings.laserTrailDuration
         self.tapeColorHex = settings.tapeColorHex
         self.tapePattern = settings.tapePattern
+        self.stickyNoteColorHex = settings.stickyNoteColorHex
+        self.stickyNoteLined = settings.stickyNoteLined
         self.customColors = settings.customToolColors
     }
 

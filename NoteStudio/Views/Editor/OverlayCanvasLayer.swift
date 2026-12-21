@@ -9,6 +9,8 @@ struct OverlayCanvasLayer: View {
     let toolMode: EditorToolMode
     let tapeColorHex: String
     let tapePattern: TapePattern
+    var stickyNoteColorHex: String = StickyNoteOverlay.defaultColorHex
+    var stickyNoteLined: Bool = true
     let onChanged: () -> Void
 
     @State private var selectedOverlayID: UUID?
@@ -62,11 +64,44 @@ struct OverlayCanvasLayer: View {
                         selectedOverlayID = box.id
                         onChanged()
                     }
+            } else if toolMode == .stickyNote {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { location in
+                        if selectedOverlayID != nil {
+                            selectedOverlayID = nil
+                            dismissKeyboard()
+                            return
+                        }
+                        let size = StickyNoteOverlay.defaultSize
+                        let clamped = StickyNoteOverlay.clampedOrigin(
+                            CGPoint(x: location.x - size.width * 0.5, y: location.y - size.height * 0.5),
+                            size: size,
+                            in: pageSize
+                        )
+                        let sticky = StickyNoteOverlay(
+                            frame: CodableRect(
+                                x: Double(clamped.x),
+                                y: Double(clamped.y),
+                                width: Double(size.width),
+                                height: Double(size.height)
+                            ),
+                            title: "Sticky Note",
+                            body: "",
+                            colorHex: stickyNoteColorHex,
+                            isLined: stickyNoteLined,
+                            isCollapsed: false
+                        )
+                        payload.stickyNotes.append(sticky)
+                        selectedOverlayID = sticky.id
+                        onChanged()
+                    }
             } else if toolMode == .formAndSelect {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture {
                         selectedOverlayID = nil
+                        dismissKeyboard()
                     }
             }
 
@@ -113,6 +148,7 @@ struct OverlayCanvasLayer: View {
                             .overlay(Image(systemName: "photo"))
                     }
                 }
+                .allowsHitTesting(toolMode != .draw)
             }
 
             // 2. Stickers
@@ -148,34 +184,10 @@ struct OverlayCanvasLayer: View {
                         }
                     }
                 }
+                .allowsHitTesting(toolMode != .draw)
             }
 
-            // 3. Sticky Notes
-            ForEach($payload.stickyNotes) { $sticky in
-                DraggableOverlayFrame(
-                    frame: $sticky.frame,
-                    isSelected: selectedOverlayID == sticky.id,
-                    isInteractive: toolMode != .draw,
-                    minSize: CGSize(width: 140, height: 110),
-                    onSelect: { selectedOverlayID = sticky.id },
-                    onCommit: onChanged,
-                    onDelete: {
-                        payload.stickyNotes.removeAll { $0.id == sticky.id }
-                        onChanged()
-                    },
-                    extraActionIcon: "paintpalette",
-                    onExtraAction: {
-                        let palette = ["#FFF3A8", "#FFD6E0", "#C7F9CC", "#CDE8FF", "#E9D5FF"]
-                        let nextIdx = ((palette.firstIndex(of: sticky.colorHex) ?? 0) + 1) % palette.count
-                        sticky.colorHex = palette[nextIdx]
-                        onChanged()
-                    }
-                ) {
-                    StickyNoteContentView(sticky: $sticky, isEditable: toolMode != .draw, onCommit: onChanged)
-                }
-            }
-
-            // 4. Text Boxes
+            // 3. Text Boxes
             ForEach($payload.textBoxes) { $box in
                 DraggableOverlayFrame(
                     frame: $box.frame,
@@ -205,9 +217,10 @@ struct OverlayCanvasLayer: View {
                         onCommit: onChanged
                     )
                 }
+                .allowsHitTesting(toolMode != .draw)
             }
 
-            // 5. Study Tape Strips (1.8)
+            // 4. Study Tape Strips (1.8)
             ForEach($payload.tapeStrips) { $tape in
                 DraggableOverlayFrame(
                     frame: $tape.frame,
@@ -237,6 +250,26 @@ struct OverlayCanvasLayer: View {
                             }
                         }
                 }
+                .allowsHitTesting(toolMode != .draw)
+            }
+
+            // 5. Sticky Notes (always freely movable & collapsible, even in Draw mode)
+            ForEach($payload.stickyNotes) { $sticky in
+                StickyNoteOverlayView(
+                    sticky: $sticky,
+                    pageSize: pageSize,
+                    isSelected: selectedOverlayID == sticky.id,
+                    onSelect: { selectedOverlayID = sticky.id },
+                    onCommit: onChanged,
+                    onDelete: {
+                        if selectedOverlayID == sticky.id {
+                            selectedOverlayID = nil
+                        }
+                        payload.stickyNotes.removeAll { $0.id == sticky.id }
+                        onChanged()
+                    }
+                )
+                .zIndex(selectedOverlayID == sticky.id ? 20 : (sticky.isCollapsed ? 10 : 14))
             }
 
             // 6. Page & Note Links
@@ -257,10 +290,16 @@ struct OverlayCanvasLayer: View {
                     }
                     .accessibilityLabel("Open link: \(link.label)")
                     .position(x: badgeX, y: badgeY)
+                    .allowsHitTesting(toolMode != .draw)
             }
         }
         .frame(width: pageSize.width, height: pageSize.height, alignment: .topLeading)
-        .allowsHitTesting(toolMode != .draw)
+        .coordinateSpace(name: "overlayPageCanvas")
+        .allowsHitTesting(toolMode != .draw || !payload.stickyNotes.isEmpty)
+    }
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private func normalizedRect(from a: CGPoint, to b: CGPoint) -> CGRect {
@@ -286,10 +325,13 @@ private struct DraggableOverlayFrame<Content: View>: View {
     var onRequestLink: (() -> Void)?
     @ViewBuilder let content: () -> Content
 
-    @State private var dragBase: CodableRect?
+    @State private var dragOffset: CGSize = .zero
     @State private var resizeBase: CodableRect?
 
     var body: some View {
+        let liveX = max(0, frame.x + Double(dragOffset.width))
+        let liveY = max(0, frame.y + Double(dragOffset.height))
+
         ZStack(alignment: .bottomTrailing) {
             content()
                 .frame(width: frame.width, height: frame.height)
@@ -303,19 +345,19 @@ private struct DraggableOverlayFrame<Content: View>: View {
                     onSelect()
                 }
                 .gesture(
-                    DragGesture(minimumDistance: 3)
+                    DragGesture(minimumDistance: 3, coordinateSpace: .named("overlayPageCanvas"))
                         .onChanged { value in
                             guard isInteractive else { return }
-                            if dragBase == nil {
-                                dragBase = frame
+                            if dragOffset == .zero {
                                 onSelect()
                             }
-                            guard let base = dragBase else { return }
-                            frame.x = max(0, base.x + Double(value.translation.width))
-                            frame.y = max(0, base.y + Double(value.translation.height))
+                            dragOffset = value.translation
                         }
-                        .onEnded { _ in
-                            dragBase = nil
+                        .onEnded { value in
+                            guard isInteractive else { return }
+                            frame.x = max(0, frame.x + Double(value.translation.width))
+                            frame.y = max(0, frame.y + Double(value.translation.height))
+                            dragOffset = .zero
                             onCommit()
                         }
                 )
@@ -363,7 +405,7 @@ private struct DraggableOverlayFrame<Content: View>: View {
                     .overlay(Circle().stroke(Color.white, lineWidth: 2))
                     .offset(x: 7, y: 7)
                     .gesture(
-                        DragGesture(minimumDistance: 1)
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named("overlayPageCanvas"))
                             .onChanged { value in
                                 if resizeBase == nil { resizeBase = frame }
                                 guard let base = resizeBase else { return }
@@ -378,53 +420,424 @@ private struct DraggableOverlayFrame<Content: View>: View {
             }
         }
         .frame(width: frame.width, height: frame.height)
-        .position(x: frame.x + frame.width / 2, y: frame.y + frame.height / 2)
+        .position(x: liveX + frame.width / 2, y: liveY + frame.height / 2)
     }
 }
 
-private struct StickyNoteContentView: View {
+private struct StickyDogEarShape: Shape {
+    let foldSize: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let f = min(foldSize, min(rect.width, rect.height) * 0.45)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.maxX - f, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX - f, y: rect.maxY - f))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - f))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct StickyNoteOverlayView: View {
     @Binding var sticky: StickyNoteOverlay
-    let isEditable: Bool
+    let pageSize: CGSize
+    let isSelected: Bool
+    let onSelect: () -> Void
     let onCommit: () -> Void
+    let onDelete: () -> Void
+
+    @State private var liveDragOffset: CGSize = .zero
+    @State private var isDragging: Bool = false
+    @State private var liveSizeDelta: CGSize = .zero
+    @State private var isResizing: Bool = false
+    @FocusState private var isTitleFocused: Bool
+    @FocusState private var isBodyFocused: Bool
+
+    private var isLightPaper: Bool {
+        UIColor(hex: sticky.colorHex).isLightColor
+    }
+
+    private var primaryInk: Color {
+        isLightPaper ? Color(hex: "#1E293B") : Color(hex: "#F8FAFC")
+    }
+
+    private var secondaryInk: Color {
+        isLightPaper ? Color(hex: "#334155") : Color(hex: "#E2E8F0")
+    }
+
+    private var headerBandTint: Color {
+        isLightPaper ? Color.black.opacity(0.065) : Color.white.opacity(0.10)
+    }
+
+    private var ruleLineTint: Color {
+        isLightPaper ? Color.black.opacity(0.09) : Color.white.opacity(0.14)
+    }
+
+    private var currentSize: CGSize {
+        if sticky.isCollapsed {
+            return StickyNoteOverlay.collapsedSize
+        }
+        return StickyNoteOverlay.clampedSize(
+            CGSize(
+                width: CGFloat(sticky.frame.width) + liveSizeDelta.width,
+                height: CGFloat(sticky.frame.height) + liveSizeDelta.height
+            ),
+            origin: CGPoint(x: sticky.frame.x, y: sticky.frame.y),
+            in: pageSize
+        )
+    }
+
+    private var currentOrigin: CGPoint {
+        let raw = CGPoint(
+            x: CGFloat(sticky.frame.x) + liveDragOffset.width,
+            y: CGFloat(sticky.frame.y) + liveDragOffset.height
+        )
+        return StickyNoteOverlay.clampedOrigin(raw, size: currentSize, in: pageSize)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TextField("Title", text: $sticky.title)
-                .font(.caption.bold())
-                .foregroundStyle(Color(hex: "#1F2937"))
-                .disabled(!isEditable)
-                .onChange(of: sticky.title) { _, _ in onCommit() }
+        let size = currentSize
+        let origin = currentOrigin
 
-            Divider().opacity(0.3)
-
-            TextEditor(text: $sticky.body)
-                .font(.caption)
-                .foregroundStyle(Color(hex: "#374151"))
-                .scrollContentBackground(.hidden)
-                .disabled(!isEditable)
-                .onChange(of: sticky.body) { _, _ in onCommit() }
+        Group {
+            if sticky.isCollapsed {
+                collapsedChip(size: size)
+            } else {
+                expandedCard(size: size)
+            }
         }
-        .padding(8)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .scaleEffect(isDragging ? (sticky.isCollapsed ? 1.04 : 1.015) : 1.0)
+        .shadow(
+            color: Color.black.opacity(isDragging ? 0.24 : 0.15),
+            radius: isDragging ? 12 : 6,
+            x: 0,
+            y: isDragging ? 6 : 3
+        )
+        .position(x: origin.x + size.width * 0.5, y: origin.y + size.height * 0.5)
+        .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isDragging)
+    }
+
+    private func collapsedChip(size: CGSize) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return HStack(spacing: 6) {
+            Image(systemName: "note.text")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(primaryInk.opacity(0.8))
+
+            Text(sticky.collapsedDisplayTitle)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(primaryInk)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 2)
+
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(primaryInk.opacity(0.68))
+        }
+        .padding(.horizontal, 10)
+        .frame(width: size.width, height: size.height)
         .background(
             ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color(hex: sticky.colorHex))
-                if sticky.isLined {
-                    GeometryReader { geo in
-                        Path { path in
-                            var y: CGFloat = 34
-                            while y < geo.size.height - 8 {
-                                path.move(to: CGPoint(x: 8, y: y))
-                                path.addLine(to: CGPoint(x: geo.size.width - 8, y: y))
-                                y += 18
-                            }
-                        }
-                        .stroke(Color.black.opacity(0.08), lineWidth: 0.75)
-                    }
-                }
+                shape.fill(Color(hex: sticky.colorHex))
+                StickyDogEarShape(foldSize: 8)
+                    .fill(headerBandTint)
+                    .clipShape(shape)
             }
         )
-        .shadow(color: .black.opacity(0.14), radius: 4, x: 0, y: 2)
+        .overlay(
+            shape.strokeBorder(
+                (isSelected || isDragging) ? StudioTheme.accent : primaryInk.opacity(0.20),
+                lineWidth: (isSelected || isDragging) ? 1.6 : 1
+            )
+        )
+        .contentShape(shape)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named("overlayPageCanvas"))
+                .onChanged { value in
+                    let dist = hypot(value.translation.width, value.translation.height)
+                    if !isDragging && dist >= 5 {
+                        isDragging = true
+                        onSelect()
+                    }
+                    if isDragging {
+                        liveDragOffset = value.translation
+                    }
+                }
+                .onEnded { value in
+                    if isDragging {
+                        var updated = sticky
+                        updated.move(by: value.translation, within: pageSize)
+                        liveDragOffset = .zero
+                        isDragging = false
+                        sticky = updated
+                        onCommit()
+                    } else {
+                        toggleCollapse()
+                    }
+                }
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Collapsed sticky note: \(sticky.collapsedDisplayTitle)")
+        .accessibilityHint("Tap to expand or drag to move")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Expand") {
+            toggleCollapse()
+        }
+    }
+
+    private func expandedCard(size: CGSize) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 0) {
+                // Adhesive header strip (freely draggable)
+                HStack(spacing: 4) {
+                    Image(systemName: "circle.grid.2x3.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(primaryInk.opacity(0.45))
+                        .frame(width: 22, height: 34)
+                        .contentShape(Rectangle())
+                        .highPriorityGesture(expandedMoveGesture)
+
+                    Group {
+                        if isTitleFocused {
+                            TextField("Title", text: $sticky.title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(primaryInk)
+                                .focused($isTitleFocused)
+                                .submitLabel(.done)
+                                .onSubmit { isTitleFocused = false }
+                                .onChange(of: sticky.title) { _, _ in onCommit() }
+                        } else {
+                            Text(sticky.title.isEmpty ? "Sticky Note" : sticky.title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(sticky.title.isEmpty ? primaryInk.opacity(0.45) : primaryInk)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(height: 34)
+                                .contentShape(Rectangle())
+                                .highPriorityGesture(
+                                    DragGesture(minimumDistance: 0, coordinateSpace: .named("overlayPageCanvas"))
+                                        .onChanged { value in
+                                            let dist = hypot(value.translation.width, value.translation.height)
+                                            if !isDragging && dist >= 4 {
+                                                isDragging = true
+                                                onSelect()
+                                            }
+                                            if isDragging {
+                                                liveDragOffset = value.translation
+                                            }
+                                        }
+                                        .onEnded { value in
+                                            if isDragging {
+                                                var updated = sticky
+                                                updated.move(by: value.translation, within: pageSize)
+                                                liveDragOffset = .zero
+                                                isDragging = false
+                                                sticky = updated
+                                                onCommit()
+                                            } else {
+                                                onSelect()
+                                                isTitleFocused = true
+                                            }
+                                        }
+                                )
+                        }
+                    }
+
+                    Menu {
+                        Section("Color") {
+                            ForEach(StickyNoteOverlay.paletteOptions, id: \.hex) { option in
+                                Button {
+                                    var updated = sticky
+                                    updated.colorHex = option.hex
+                                    sticky = updated
+                                    onCommit()
+                                } label: {
+                                    Label(
+                                        option.name,
+                                        systemImage: sticky.colorHex.uppercased() == option.hex.uppercased() ? "checkmark" : "circle.fill"
+                                    )
+                                }
+                            }
+                        }
+
+                        Button {
+                            var updated = sticky
+                            updated.isLined.toggle()
+                            sticky = updated
+                            onCommit()
+                        } label: {
+                            Label(
+                                sticky.isLined ? "Hide Ruled Lines" : "Show Ruled Lines",
+                                systemImage: sticky.isLined ? "checkmark" : "line.3.horizontal"
+                            )
+                        }
+
+                        Button {
+                            toggleCollapse()
+                        } label: {
+                            Label("Collapse Sticky Note", systemImage: "chevron.up")
+                        }
+
+                        Divider()
+
+                        Button(role: .destructive, action: onDelete) {
+                            Label("Delete Sticky Note", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(primaryInk.opacity(0.72))
+                            .frame(width: 24, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Sticky Note Options")
+
+                    Button(action: toggleCollapse) {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(primaryInk.opacity(0.78))
+                            .frame(width: 24, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Collapse Sticky Note")
+                }
+                .padding(.leading, 4)
+                .padding(.trailing, 6)
+                .frame(height: 34)
+                .background(
+                    headerBandTint
+                        .contentShape(Rectangle())
+                        .highPriorityGesture(expandedMoveGesture)
+                )
+
+                Rectangle()
+                    .fill(primaryInk.opacity(0.12))
+                    .frame(height: 0.75)
+
+                // Body editor with optional ruled lines
+                ZStack(alignment: .topLeading) {
+                    if sticky.isLined {
+                        Canvas { ctx, canvasSize in
+                            var y: CGFloat = 24
+                            while y < canvasSize.height - 6 {
+                                var line = Path()
+                                line.move(to: CGPoint(x: 10, y: y))
+                                line.addLine(to: CGPoint(x: canvasSize.width - 10, y: y))
+                                ctx.stroke(line, with: .color(ruleLineTint), lineWidth: 0.75)
+                                y += 20
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
+
+                    if sticky.body.isEmpty {
+                        Text("Write a note...")
+                            .font(.system(size: 13))
+                            .foregroundStyle(secondaryInk.opacity(0.45))
+                            .padding(.horizontal, 11)
+                            .padding(.top, 9)
+                            .allowsHitTesting(false)
+                    }
+
+                    TextEditor(text: $sticky.body)
+                        .font(.system(size: 13))
+                        .foregroundStyle(secondaryInk)
+                        .scrollContentBackground(.hidden)
+                        .focused($isBodyFocused)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .onChange(of: sticky.body) { _, _ in onCommit() }
+                        .onChange(of: isBodyFocused) { _, focused in
+                            if focused { onSelect() }
+                        }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Color(hex: sticky.colorHex))
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    (isSelected || isDragging || isResizing) ? StudioTheme.accent : primaryInk.opacity(0.18),
+                    lineWidth: (isSelected || isDragging || isResizing) ? 1.75 : 1
+                )
+                .allowsHitTesting(false)
+            )
+
+            // Bottom-right folded corner resize handle
+            ZStack(alignment: .bottomTrailing) {
+                StickyDogEarShape(foldSize: 15)
+                    .fill(isResizing ? StudioTheme.accent.opacity(0.45) : headerBandTint)
+                    .clipShape(shape)
+                    .allowsHitTesting(false)
+
+                Color.clear
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named("overlayPageCanvas"))
+                            .onChanged { value in
+                                if !isResizing {
+                                    isResizing = true
+                                    onSelect()
+                                }
+                                liveSizeDelta = value.translation
+                            }
+                            .onEnded { value in
+                                var updated = sticky
+                                updated.resize(by: value.translation, within: pageSize)
+                                liveSizeDelta = .zero
+                                isResizing = false
+                                sticky = updated
+                                onCommit()
+                            }
+                    )
+                    .accessibilityLabel("Resize Sticky Note")
+            }
+        }
+    }
+
+    private var expandedMoveGesture: some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named("overlayPageCanvas"))
+            .onChanged { value in
+                if !isDragging {
+                    isDragging = true
+                    isTitleFocused = false
+                    onSelect()
+                }
+                liveDragOffset = value.translation
+            }
+            .onEnded { value in
+                var updated = sticky
+                updated.move(by: value.translation, within: pageSize)
+                liveDragOffset = .zero
+                isDragging = false
+                sticky = updated
+                onCommit()
+            }
+    }
+
+    private func toggleCollapse() {
+        isTitleFocused = false
+        isBodyFocused = false
+        liveDragOffset = .zero
+        liveSizeDelta = .zero
+        isDragging = false
+        isResizing = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        var updated = sticky
+        updated.toggleCollapsed(within: pageSize)
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            sticky = updated
+            if !updated.isCollapsed {
+                onSelect()
+            }
+        }
+        onCommit()
     }
 }
 

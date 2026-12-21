@@ -102,20 +102,35 @@ struct TextBoxOverlay: Codable, Identifiable, Equatable {
 }
 
 struct StickyNoteOverlay: Codable, Identifiable, Equatable {
+    static let defaultColorHex = "#FFF3A8"
+    static let paletteOptions: [(name: String, hex: String)] = [
+        ("Yellow", "#FFF3A8"),
+        ("Rose", "#FFD6E0"),
+        ("Mint", "#C7F9CC"),
+        ("Sky", "#CDE8FF"),
+        ("Lavender", "#E9D5FF")
+    ]
+    static let palette: [String] = paletteOptions.map(\.hex)
+    static let defaultSize = CGSize(width: 220, height: 184)
+    static let minExpandedSize = CGSize(width: 156, height: 120)
+    static let collapsedSize = CGSize(width: 148, height: 34)
+
     var id: UUID
     var frame: CodableRect
     var title: String
     var body: String
     var colorHex: String
     var isLined: Bool
+    var isCollapsed: Bool
 
     init(
         id: UUID = UUID(),
         frame: CodableRect,
         title: String = "Note",
         body: String = "",
-        colorHex: String = "#FFF3A8",
-        isLined: Bool = true
+        colorHex: String = StickyNoteOverlay.defaultColorHex,
+        isLined: Bool = true,
+        isCollapsed: Bool = false
     ) {
         self.id = id
         self.frame = frame
@@ -123,6 +138,101 @@ struct StickyNoteOverlay: Codable, Identifiable, Equatable {
         self.body = body
         self.colorHex = colorHex
         self.isLined = isLined
+        self.isCollapsed = isCollapsed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case frame
+        case title
+        case body
+        case colorHex
+        case isLined
+        case isCollapsed
+    }
+
+    /// Decodes older saved sticky notes that have no isCollapsed key.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(),
+            frame: try container.decode(CodableRect.self, forKey: .frame),
+            title: try container.decodeIfPresent(String.self, forKey: .title) ?? "Note",
+            body: try container.decodeIfPresent(String.self, forKey: .body) ?? "",
+            colorHex: try container.decodeIfPresent(String.self, forKey: .colorHex) ?? StickyNoteOverlay.defaultColorHex,
+            isLined: try container.decodeIfPresent(Bool.self, forKey: .isLined) ?? true,
+            isCollapsed: try container.decodeIfPresent(Bool.self, forKey: .isCollapsed) ?? false
+        )
+    }
+
+    var displaySize: CGSize {
+        isCollapsed ? Self.collapsedSize : CGSize(width: frame.width, height: frame.height)
+    }
+
+    var displayRect: CGRect {
+        CGRect(origin: CGPoint(x: frame.x, y: frame.y), size: displaySize)
+    }
+
+    var collapsedDisplayTitle: String {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty {
+            return trimmedTitle
+        }
+        let firstLine = body
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        return firstLine ?? "Sticky Note"
+    }
+
+    static func clampedOrigin(_ origin: CGPoint, size: CGSize, in pageSize: CGSize) -> CGPoint {
+        let maxX = max(0, pageSize.width - size.width)
+        let maxY = max(0, pageSize.height - size.height)
+        return CGPoint(
+            x: min(max(0, origin.x), maxX),
+            y: min(max(0, origin.y), maxY)
+        )
+    }
+
+    static func clampedSize(_ size: CGSize, origin: CGPoint, in pageSize: CGSize) -> CGSize {
+        let maxW = max(minExpandedSize.width, pageSize.width - max(0, origin.x))
+        let maxH = max(minExpandedSize.height, pageSize.height - max(0, origin.y))
+        return CGSize(
+            width: min(max(minExpandedSize.width, size.width), maxW),
+            height: min(max(minExpandedSize.height, size.height), maxH)
+        )
+    }
+
+    mutating func move(by translation: CGSize, within pageSize: CGSize) {
+        let desired = CGPoint(
+            x: frame.x + Double(translation.width),
+            y: frame.y + Double(translation.height)
+        )
+        let clamped = Self.clampedOrigin(desired, size: displaySize, in: pageSize)
+        frame.x = Double(clamped.x)
+        frame.y = Double(clamped.y)
+    }
+
+    mutating func resize(by delta: CGSize, within pageSize: CGSize) {
+        let origin = CGPoint(x: frame.x, y: frame.y)
+        let desired = CGSize(
+            width: frame.width + Double(delta.width),
+            height: frame.height + Double(delta.height)
+        )
+        let clamped = Self.clampedSize(desired, origin: origin, in: pageSize)
+        frame.width = Double(clamped.width)
+        frame.height = Double(clamped.height)
+    }
+
+    mutating func toggleCollapsed(within pageSize: CGSize) {
+        isCollapsed.toggle()
+        let clamped = Self.clampedOrigin(
+            CGPoint(x: frame.x, y: frame.y),
+            size: displaySize,
+            in: pageSize
+        )
+        frame.x = Double(clamped.x)
+        frame.y = Double(clamped.y)
     }
 }
 
@@ -345,6 +455,23 @@ extension UIColor {
             Int(round(clampedG * 255.0)),
             Int(round(clampedB * 255.0))
         )
+    }
+
+    var isLightColor: Bool {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 1
+        if !getRed(&r, green: &g, blue: &b, alpha: &a),
+           let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+           let converted = cgColor.converted(to: srgb, intent: .defaultIntent, options: nil),
+           let components = converted.components,
+           components.count >= 3 {
+            r = components[0]
+            g = components[1]
+            b = components[2]
+        }
+        return (0.299 * r + 0.587 * g + 0.114 * b) >= 0.56
     }
 }
 
