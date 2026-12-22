@@ -283,6 +283,17 @@ final class EditorSessionController {
         }
     }
 
+    var stickyNoteIconSize: Double {
+        didSet {
+            let clamped = StickyNoteOverlay.clampedCollapsedIconSize(stickyNoteIconSize)
+            if stickyNoteIconSize != clamped {
+                stickyNoteIconSize = clamped
+                return
+            }
+            settings.stickyNoteIconSize = clamped
+        }
+    }
+
     var customColors: [String]
 
     var isRulerActive: Bool = false {
@@ -324,6 +335,7 @@ final class EditorSessionController {
         self.tapePattern = settings.tapePattern
         self.stickyNoteColorHex = settings.stickyNoteColorHex
         self.stickyNoteLined = settings.stickyNoteLined
+        self.stickyNoteIconSize = settings.stickyNoteIconSize
         self.customColors = settings.customToolColors
     }
 

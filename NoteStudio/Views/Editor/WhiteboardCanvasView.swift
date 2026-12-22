@@ -13,6 +13,7 @@ struct WhiteboardCanvasView: View {
     let tapePattern: TapePattern
     let stickyNoteColorHex: String
     let stickyNoteLined: Bool
+    let stickyNoteIconSize: Double
     @Binding var overlaysByPage: [UUID: PageOverlaysPayload]
     let onPersistPageOverlays: (UUID) -> Void
     var onPaneFocused: (() -> Void)? = nil
@@ -28,6 +29,7 @@ struct WhiteboardCanvasView: View {
         tapePattern: TapePattern,
         stickyNoteColorHex: String = StickyNoteOverlay.defaultColorHex,
         stickyNoteLined: Bool = true,
+        stickyNoteIconSize: Double = StickyNoteOverlay.defaultCollapsedIconSize,
         overlaysByPage: Binding<[UUID: PageOverlaysPayload]>,
         onPersistPageOverlays: @escaping (UUID) -> Void,
         onPaneFocused: (() -> Void)? = nil
@@ -39,6 +41,7 @@ struct WhiteboardCanvasView: View {
         self.tapePattern = tapePattern
         self.stickyNoteColorHex = stickyNoteColorHex
         self.stickyNoteLined = stickyNoteLined
+        self.stickyNoteIconSize = stickyNoteIconSize
         self._overlaysByPage = overlaysByPage
         self.onPersistPageOverlays = onPersistPageOverlays
         self.onPaneFocused = onPaneFocused
@@ -75,6 +78,7 @@ struct WhiteboardCanvasView: View {
                 tapePattern: tapePattern,
                 stickyNoteColorHex: stickyNoteColorHex,
                 stickyNoteLined: stickyNoteLined,
+                stickyNoteIconSize: stickyNoteIconSize,
                 settings: settings,
                 session: session,
                 canvasSize: $canvasSize,
@@ -125,6 +129,7 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
     let tapePattern: TapePattern
     let stickyNoteColorHex: String
     let stickyNoteLined: Bool
+    let stickyNoteIconSize: Double
     let settings: AppSettings
     let session: EditorSessionController
     @Binding var canvasSize: CGSize
@@ -294,6 +299,9 @@ private struct WhiteboardScrollRepresentable: UIViewRepresentable {
             tapePattern: tapePattern,
             stickyNoteColorHex: stickyNoteColorHex,
             stickyNoteLined: stickyNoteLined,
+            stickyNoteIconSize: stickyNoteIconSize,
+            session: session,
+            settings: settings,
             onChanged: onPersistOverlays
         )
     }
@@ -523,8 +531,16 @@ private final class WhiteboardContainerView: UIView {
     func updateRouting(toolMode: EditorToolMode, payload: PageOverlaysPayload) {
         self.toolMode = toolMode
         self.stickyNoteHitRects = payload.stickyNotes.map { sticky in
-            let inset: CGFloat = sticky.isCollapsed ? -4 : -10
-            return sticky.displayRect.insetBy(dx: inset, dy: inset)
+            if sticky.isCollapsed {
+                let rect = sticky.displayRect
+                return CGRect(
+                    x: rect.minX - 10,
+                    y: rect.minY - 10,
+                    width: rect.width + 32,
+                    height: rect.height + 32
+                )
+            }
+            return sticky.displayRect.insetBy(dx: -10, dy: -10)
         }
     }
 

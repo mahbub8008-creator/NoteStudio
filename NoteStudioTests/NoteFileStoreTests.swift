@@ -450,13 +450,30 @@ final class NoteFileStoreTests: XCTestCase {
     func testStickyNoteCollapsedRoundTripAndLegacyDecode() throws {
         let noteID = UUID()
         let pageID = UUID()
+        let pen = PenStroke(
+            points: [PenPoint(x: 10, y: 12), PenPoint(x: 80, y: 24)],
+            colorHex: "#111827",
+            width: 3.0,
+            style: .pen
+        )
+        let hl = HighlightStroke(
+            points: [HighlightPoint(x: 10, y: 30), HighlightPoint(x: 90, y: 30)],
+            colorHex: "#FFE600",
+            width: 14,
+            opacity: 0.4
+        )
+        let img = ImageOverlay(frame: CodableRect(x: 12, y: 12, width: 120, height: 90), mediaFileName: "clip.png")
         let collapsed = StickyNoteOverlay(
-            frame: CodableRect(x: 42, y: 88, width: 210, height: 170),
+            frame: CodableRect(x: 42, y: 88, width: 240, height: 200),
             title: "Key Idea",
             body: "Keep it simple",
             colorHex: "#C7F9CC",
             isLined: false,
-            isCollapsed: true
+            isCollapsed: true,
+            collapsedIconSize: 42,
+            inkStrokes: [pen],
+            highlightStrokes: [hl],
+            images: [img]
         )
 
         try store.saveOverlays(PageOverlaysPayload(stickyNotes: [collapsed]), noteID: noteID, pageID: pageID)
@@ -464,8 +481,12 @@ final class NoteFileStoreTests: XCTestCase {
         XCTAssertEqual(loaded.stickyNotes.count, 1)
         XCTAssertEqual(loaded.stickyNotes[0], collapsed)
         XCTAssertTrue(loaded.stickyNotes[0].isCollapsed)
+        XCTAssertEqual(loaded.stickyNotes[0].collapsedIconSize, 42, accuracy: 0.01)
+        XCTAssertEqual(loaded.stickyNotes[0].inkStrokes.count, 1)
+        XCTAssertEqual(loaded.stickyNotes[0].highlightStrokes.count, 1)
+        XCTAssertEqual(loaded.stickyNotes[0].images.count, 1)
 
-        // Older saved sticky notes without isCollapsed default cleanly to false
+        // Older saved sticky notes without isCollapsed, collapsedIconSize, ink, or images default cleanly
         let legacyJSON = """
         {
           "stickyNotes": [
@@ -484,5 +505,9 @@ final class NoteFileStoreTests: XCTestCase {
         XCTAssertEqual(decoded.stickyNotes.count, 1)
         XCTAssertEqual(decoded.stickyNotes[0].title, "Legacy Sticky")
         XCTAssertFalse(decoded.stickyNotes[0].isCollapsed)
+        XCTAssertEqual(decoded.stickyNotes[0].collapsedIconSize, StickyNoteOverlay.defaultCollapsedIconSize, accuracy: 0.01)
+        XCTAssertTrue(decoded.stickyNotes[0].inkStrokes.isEmpty)
+        XCTAssertTrue(decoded.stickyNotes[0].highlightStrokes.isEmpty)
+        XCTAssertTrue(decoded.stickyNotes[0].images.isEmpty)
     }
 }

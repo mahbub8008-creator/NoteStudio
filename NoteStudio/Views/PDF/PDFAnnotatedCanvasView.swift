@@ -15,6 +15,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
     let tapePattern: TapePattern
     var stickyNoteColorHex: String = StickyNoteOverlay.defaultColorHex
     var stickyNoteLined: Bool = true
+    var stickyNoteIconSize: Double = StickyNoteOverlay.defaultCollapsedIconSize
     @Binding var overlaysByPage: [UUID: PageOverlaysPayload]
     @Binding var currentPageIndex: Int
     let documentReloadToken: Int
@@ -393,6 +394,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
         private var lastConfiguredTapePattern: TapePattern?
         private var lastConfiguredStickyColor: String?
         private var lastConfiguredStickyLined: Bool?
+        private var lastConfiguredStickyIconSize: Double?
         private var lastConfiguredOverlays: [UUID: PageOverlaysPayload] = [:]
 
         init(parent: PDFAnnotatedCanvasView) {
@@ -507,6 +509,9 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 tapePattern: parent.tapePattern,
                 stickyNoteColorHex: parent.stickyNoteColorHex,
                 stickyNoteLined: parent.stickyNoteLined,
+                stickyNoteIconSize: parent.stickyNoteIconSize,
+                session: session,
+                settings: settings,
                 onPayloadChange: { [weak self] updated in
                     self?.parent.overlaysByPage[pageID] = updated
                     self?.parent.onPersistPageOverlays(pageID)
@@ -522,6 +527,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
                 lastConfiguredTapePattern != parent.tapePattern ||
                 lastConfiguredStickyColor != parent.stickyNoteColorHex ||
                 lastConfiguredStickyLined != parent.stickyNoteLined ||
+                lastConfiguredStickyIconSize != parent.stickyNoteIconSize ||
                 lastConfiguredOverlays != parent.overlaysByPage
 
             guard needsRefresh else { return }
@@ -531,6 +537,7 @@ struct PDFAnnotatedCanvasView: UIViewRepresentable {
             lastConfiguredTapePattern = parent.tapePattern
             lastConfiguredStickyColor = parent.stickyNoteColorHex
             lastConfiguredStickyLined = parent.stickyNoteLined
+            lastConfiguredStickyIconSize = parent.stickyNoteIconSize
             lastConfiguredOverlays = parent.overlaysByPage
 
             for (pageID, container) in overlayContainers {
@@ -1478,6 +1485,9 @@ private final class PDFOverlayHostState {
     var tapePattern: TapePattern
     var stickyNoteColorHex: String
     var stickyNoteLined: Bool
+    var stickyNoteIconSize: Double
+    var session: EditorSessionController?
+    var settings: AppSettings
     @ObservationIgnored var onPayloadChange: ((PageOverlaysPayload) -> Void)?
 
     init(
@@ -1490,6 +1500,9 @@ private final class PDFOverlayHostState {
         tapePattern: TapePattern,
         stickyNoteColorHex: String,
         stickyNoteLined: Bool,
+        stickyNoteIconSize: Double,
+        session: EditorSessionController?,
+        settings: AppSettings,
         onPayloadChange: ((PageOverlaysPayload) -> Void)?
     ) {
         self.noteID = noteID
@@ -1501,6 +1514,9 @@ private final class PDFOverlayHostState {
         self.tapePattern = tapePattern
         self.stickyNoteColorHex = stickyNoteColorHex
         self.stickyNoteLined = stickyNoteLined
+        self.stickyNoteIconSize = stickyNoteIconSize
+        self.session = session
+        self.settings = settings
         self.onPayloadChange = onPayloadChange
     }
 }
@@ -1526,6 +1542,9 @@ private struct PDFOverlayHostView: View {
             tapePattern: state.tapePattern,
             stickyNoteColorHex: state.stickyNoteColorHex,
             stickyNoteLined: state.stickyNoteLined,
+            stickyNoteIconSize: state.stickyNoteIconSize,
+            session: state.session,
+            settings: state.settings,
             onChanged: { }
         )
     }
@@ -1572,6 +1591,9 @@ final class PDFPageOverlayContainer: UIView {
         tapePattern: TapePattern,
         stickyNoteColorHex: String = StickyNoteOverlay.defaultColorHex,
         stickyNoteLined: Bool = true,
+        stickyNoteIconSize: Double = StickyNoteOverlay.defaultCollapsedIconSize,
+        session: EditorSessionController? = nil,
+        settings: AppSettings = .shared,
         onPayloadChange: @escaping (PageOverlaysPayload) -> Void
     ) {
         self.toolMode = toolMode
@@ -1602,6 +1624,9 @@ final class PDFPageOverlayContainer: UIView {
             if state.tapePattern != tapePattern { state.tapePattern = tapePattern }
             if state.stickyNoteColorHex != stickyNoteColorHex { state.stickyNoteColorHex = stickyNoteColorHex }
             if state.stickyNoteLined != stickyNoteLined { state.stickyNoteLined = stickyNoteLined }
+            if state.stickyNoteIconSize != stickyNoteIconSize { state.stickyNoteIconSize = stickyNoteIconSize }
+            if state.session !== session { state.session = session }
+            if state.settings !== settings { state.settings = settings }
             state.onPayloadChange = handleChange
         } else {
             let state = PDFOverlayHostState(
@@ -1614,6 +1639,9 @@ final class PDFPageOverlayContainer: UIView {
                 tapePattern: tapePattern,
                 stickyNoteColorHex: stickyNoteColorHex,
                 stickyNoteLined: stickyNoteLined,
+                stickyNoteIconSize: stickyNoteIconSize,
+                session: session,
+                settings: settings,
                 onPayloadChange: handleChange
             )
             let host = UIHostingController(rootView: PDFOverlayHostView(state: state))
@@ -1656,8 +1684,16 @@ final class PDFPageOverlayContainer: UIView {
 
     private func collectStickyNoteHitRects(from payload: PageOverlaysPayload) -> [CGRect] {
         payload.stickyNotes.map { sticky in
-            let inset: CGFloat = sticky.isCollapsed ? -4 : -10
-            return sticky.displayRect.insetBy(dx: inset, dy: inset)
+            if sticky.isCollapsed {
+                let rect = sticky.displayRect
+                return CGRect(
+                    x: rect.minX - 10,
+                    y: rect.minY - 10,
+                    width: rect.width + 32,
+                    height: rect.height + 32
+                )
+            }
+            return sticky.displayRect.insetBy(dx: -10, dy: -10)
         }
     }
 

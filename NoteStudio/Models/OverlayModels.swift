@@ -1,5 +1,7 @@
 import CoreGraphics
 import Foundation
+import Observation
+import PDFKit
 import SwiftUI
 import UIKit
 
@@ -111,9 +113,11 @@ struct StickyNoteOverlay: Codable, Identifiable, Equatable {
         ("Lavender", "#E9D5FF")
     ]
     static let palette: [String] = paletteOptions.map(\.hex)
-    static let defaultSize = CGSize(width: 220, height: 184)
-    static let minExpandedSize = CGSize(width: 156, height: 120)
-    static let collapsedSize = CGSize(width: 148, height: 34)
+    static let defaultSize = CGSize(width: 260, height: 220)
+    static let minExpandedSize = CGSize(width: 170, height: 130)
+    static let defaultCollapsedIconSize: Double = 28
+    static let collapsedIconSizeRange: ClosedRange<Double> = 16...96
+    static let collapsedSize = CGSize(width: defaultCollapsedIconSize, height: defaultCollapsedIconSize)
 
     var id: UUID
     var frame: CodableRect
@@ -122,6 +126,10 @@ struct StickyNoteOverlay: Codable, Identifiable, Equatable {
     var colorHex: String
     var isLined: Bool
     var isCollapsed: Bool
+    var collapsedIconSize: Double
+    var inkStrokes: [PenStroke]
+    var highlightStrokes: [HighlightStroke]
+    var images: [ImageOverlay]
 
     init(
         id: UUID = UUID(),
@@ -130,7 +138,11 @@ struct StickyNoteOverlay: Codable, Identifiable, Equatable {
         body: String = "",
         colorHex: String = StickyNoteOverlay.defaultColorHex,
         isLined: Bool = true,
-        isCollapsed: Bool = false
+        isCollapsed: Bool = false,
+        collapsedIconSize: Double = StickyNoteOverlay.defaultCollapsedIconSize,
+        inkStrokes: [PenStroke] = [],
+        highlightStrokes: [HighlightStroke] = [],
+        images: [ImageOverlay] = []
     ) {
         self.id = id
         self.frame = frame
@@ -139,6 +151,10 @@ struct StickyNoteOverlay: Codable, Identifiable, Equatable {
         self.colorHex = colorHex
         self.isLined = isLined
         self.isCollapsed = isCollapsed
+        self.collapsedIconSize = Self.clampedCollapsedIconSize(collapsedIconSize)
+        self.inkStrokes = inkStrokes
+        self.highlightStrokes = highlightStrokes
+        self.images = images
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -149,9 +165,13 @@ struct StickyNoteOverlay: Codable, Identifiable, Equatable {
         case colorHex
         case isLined
         case isCollapsed
+        case collapsedIconSize
+        case inkStrokes
+        case highlightStrokes
+        case images
     }
 
-    /// Decodes older saved sticky notes that have no isCollapsed key.
+    /// Decodes older saved sticky notes that have no collapse, icon size, ink, or image keys.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -161,16 +181,40 @@ struct StickyNoteOverlay: Codable, Identifiable, Equatable {
             body: try container.decodeIfPresent(String.self, forKey: .body) ?? "",
             colorHex: try container.decodeIfPresent(String.self, forKey: .colorHex) ?? StickyNoteOverlay.defaultColorHex,
             isLined: try container.decodeIfPresent(Bool.self, forKey: .isLined) ?? true,
-            isCollapsed: try container.decodeIfPresent(Bool.self, forKey: .isCollapsed) ?? false
+            isCollapsed: try container.decodeIfPresent(Bool.self, forKey: .isCollapsed) ?? false,
+            collapsedIconSize: try container.decodeIfPresent(Double.self, forKey: .collapsedIconSize) ?? StickyNoteOverlay.defaultCollapsedIconSize,
+            inkStrokes: try container.decodeIfPresent([PenStroke].self, forKey: .inkStrokes) ?? [],
+            highlightStrokes: try container.decodeIfPresent([HighlightStroke].self, forKey: .highlightStrokes) ?? [],
+            images: try container.decodeIfPresent([ImageOverlay].self, forKey: .images) ?? []
         )
     }
 
+    static func clampedCollapsedIconSize(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultCollapsedIconSize }
+        return min(max(value, collapsedIconSizeRange.lowerBound), collapsedIconSizeRange.upperBound)
+    }
+
+    var resolvedCollapsedIconSize: CGFloat {
+        CGFloat(Self.clampedCollapsedIconSize(collapsedIconSize))
+    }
+
     var displaySize: CGSize {
-        isCollapsed ? Self.collapsedSize : CGSize(width: frame.width, height: frame.height)
+        if isCollapsed {
+            let side = resolvedCollapsedIconSize
+            return CGSize(width: side, height: side)
+        }
+        return CGSize(width: frame.width, height: frame.height)
     }
 
     var displayRect: CGRect {
         CGRect(origin: CGPoint(x: frame.x, y: frame.y), size: displaySize)
+    }
+
+    var hasAnyContent: Bool {
+        !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !inkStrokes.isEmpty
+            || !highlightStrokes.isEmpty
+            || !images.isEmpty
     }
 
     var collapsedDisplayTitle: String {
@@ -224,6 +268,22 @@ struct StickyNoteOverlay: Codable, Identifiable, Equatable {
         frame.height = Double(clamped.height)
     }
 
+    mutating func resizeCollapsedIcon(to newSize: Double, within pageSize: CGSize) {
+        let maxPageSide = Double(min(pageSize.width, pageSize.height))
+        let effectiveMax = max(Self.collapsedIconSizeRange.lowerBound, min(Self.collapsedIconSizeRange.upperBound, maxPageSide))
+        let clamped = min(effectiveMax, max(Self.collapsedIconSizeRange.lowerBound, newSize.isFinite ? newSize : Self.defaultCollapsedIconSize))
+        collapsedIconSize = clamped
+        if isCollapsed {
+            let clampedOrigin = Self.clampedOrigin(
+                CGPoint(x: frame.x, y: frame.y),
+                size: displaySize,
+                in: pageSize
+            )
+            frame.x = Double(clampedOrigin.x)
+            frame.y = Double(clampedOrigin.y)
+        }
+    }
+
     mutating func toggleCollapsed(within pageSize: CGSize) {
         isCollapsed.toggle()
         let clamped = Self.clampedOrigin(
@@ -233,6 +293,183 @@ struct StickyNoteOverlay: Codable, Identifiable, Equatable {
         )
         frame.x = Double(clamped.x)
         frame.y = Double(clamped.y)
+    }
+
+    /// Computes a clean initial aspect-fit rect for an inserted image inside the sticky note body.
+    func fittedImageRect(for imageSize: CGSize, headerHeight: CGFloat = 34) -> CodableRect {
+        let bodyW = max(80, CGFloat(frame.width) - 16)
+        let bodyH = max(60, CGFloat(frame.height) - headerHeight - 16)
+        let aspect: CGFloat = (imageSize.width > 0 && imageSize.height > 0)
+            ? (imageSize.width / imageSize.height)
+            : 1.25
+        var targetW = bodyW
+        var targetH = targetW / aspect
+        if targetH > bodyH {
+            targetH = bodyH
+            targetW = targetH * aspect
+        }
+        targetW = max(44, min(bodyW, targetW))
+        targetH = max(36, min(bodyH, targetH))
+        let stagger = CGFloat((images.count % 4) * 10)
+        let x = min(max(8, (CGFloat(frame.width) - targetW) * 0.5 + stagger), max(8, CGFloat(frame.width) - targetW - 8))
+        let y = min(max(8, (CGFloat(frame.height) - headerHeight - targetH) * 0.5 + stagger), max(8, CGFloat(frame.height) - headerHeight - targetH - 8))
+        return CodableRect(x: Double(x), y: Double(y), width: Double(targetW), height: Double(targetH))
+    }
+}
+
+enum StickyMediaSource: String, Equatable {
+    case photoLibrary
+    case documentScanner
+    case fileImport
+}
+
+struct StickyMediaRequest: Identifiable, Equatable {
+    let id: UUID
+    let source: StickyMediaSource
+    let noteID: UUID
+    let pageID: UUID
+    let stickyID: UUID
+
+    init(
+        id: UUID = UUID(),
+        source: StickyMediaSource,
+        noteID: UUID,
+        pageID: UUID,
+        stickyID: UUID
+    ) {
+        self.id = id
+        self.source = source
+        self.noteID = noteID
+        self.pageID = pageID
+        self.stickyID = stickyID
+    }
+}
+
+enum StickyAttachmentPayload {
+    case image(Data, String)
+    case text(String)
+}
+
+@Observable
+final class StickyMediaController {
+    static let shared = StickyMediaController()
+
+    var pending: StickyMediaRequest?
+
+    private init() {}
+
+    func request(source: StickyMediaSource, noteID: UUID, pageID: UUID, stickyID: UUID) {
+        pending = StickyMediaRequest(source: source, noteID: noteID, pageID: pageID, stickyID: stickyID)
+    }
+
+    func clearPending() {
+        pending = nil
+    }
+
+    /// Reads whatever image, PDF page, URL, or text is currently on the clipboard.
+    static func readClipboardAttachment() -> StickyAttachmentPayload? {
+        let pb = UIPasteboard.general
+        if let image = pb.image {
+            if let png = image.pngData() {
+                return .image(png, "png")
+            }
+            if let jpg = image.jpegData(compressionQuality: 0.9) {
+                return .image(jpg, "jpg")
+            }
+        }
+        if let pngData = pb.data(forPasteboardType: "public.png"), UIImage(data: pngData) != nil {
+            return .image(pngData, "png")
+        }
+        if let jpgData = pb.data(forPasteboardType: "public.jpeg"), UIImage(data: jpgData) != nil {
+            return .image(jpgData, "jpg")
+        }
+        if let pdfData = pb.data(forPasteboardType: "com.adobe.pdf"),
+           let rendered = renderFirstPDFPageImage(from: pdfData),
+           let png = rendered.pngData() {
+            return .image(png, "png")
+        }
+        if let str = pb.string?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty {
+            return .text(str)
+        }
+        if let url = pb.url {
+            return .text(url.absoluteString)
+        }
+        return nil
+    }
+
+    /// Extracts an image, rendered PDF first page, or text from an imported/dropped file URL.
+    static func readAttachment(from url: URL) -> StickyAttachmentPayload? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            return nil
+        }
+        return readAttachment(
+            data: data,
+            fileExtension: url.pathExtension,
+            fileName: url.lastPathComponent
+        )
+    }
+
+    static func readAttachment(data: Data, fileExtension: String, fileName: String) -> StickyAttachmentPayload? {
+        guard !data.isEmpty else { return nil }
+        let ext = fileExtension.lowercased()
+
+        if let img = UIImage(data: data) {
+            if ext == "jpg" || ext == "jpeg" {
+                return .image(data, "jpg")
+            }
+            if let png = img.pngData() {
+                return .image(png, "png")
+            }
+            return .image(data, "png")
+        }
+
+        if ext == "pdf",
+           let rendered = renderFirstPDFPageImage(from: data),
+           let png = rendered.pngData() {
+            return .image(png, "png")
+        }
+
+        if ext == "rtf",
+           let attr = try? NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
+            let clean = attr.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty { return .text(clean) }
+        }
+        if ext == "html" || ext == "htm",
+           let attr = try? NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.html], documentAttributes: nil) {
+            let clean = attr.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty { return .text(clean) }
+        }
+        if let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !text.isEmpty {
+            return .text(String(text.prefix(8000)))
+        }
+        return .text(fileName)
+    }
+
+    static func renderFirstPDFPageImage(from pdfData: Data, maxDimension: CGFloat = 1200) -> UIImage? {
+        guard let doc = PDFDocument(data: pdfData), let page = doc.page(at: 0) else { return nil }
+        let box = page.bounds(for: .cropBox)
+        let bounds = (box.width > 0 && box.height > 0) ? box : page.bounds(for: .mediaBox)
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = min(2.0, maxDimension / max(bounds.width, bounds.height))
+        let outSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: outSize, format: format).image { ctx in
+            let cg = ctx.cgContext
+            UIColor.white.setFill()
+            cg.fill(CGRect(origin: .zero, size: outSize))
+            cg.saveGState()
+            cg.scaleBy(x: scale, y: scale)
+            cg.translateBy(x: 0, y: bounds.height)
+            cg.scaleBy(x: 1, y: -1)
+            page.draw(with: .cropBox, to: cg)
+            cg.restoreGState()
+        }
     }
 }
 

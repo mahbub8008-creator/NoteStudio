@@ -20,6 +20,7 @@ struct BlankNotePagesView: View {
     let tapePattern: TapePattern
     var stickyNoteColorHex: String = StickyNoteOverlay.defaultColorHex
     var stickyNoteLined: Bool = true
+    var stickyNoteIconSize: Double = StickyNoteOverlay.defaultCollapsedIconSize
     @Binding var overlaysByPage: [UUID: PageOverlaysPayload]
     @Binding var currentPageIndex: Int
     @Binding var zoomScale: CGFloat
@@ -76,6 +77,9 @@ struct BlankNotePagesView: View {
                                     tapePattern: tapePattern,
                                     stickyNoteColorHex: stickyNoteColorHex,
                                     stickyNoteLined: stickyNoteLined,
+                                    stickyNoteIconSize: stickyNoteIconSize,
+                                    session: session,
+                                    settings: settings,
                                     onChanged: { onPersistPageOverlays(pageMeta.id) }
                                 )
                             }

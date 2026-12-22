@@ -14,6 +14,7 @@ struct CustomPencilToolbar: View {
     var onDragEnded: ((CGSize) -> Void)? = nil
     var onDragCancelled: (() -> Void)? = nil
     var onInsertStickyNote: (() -> Void)? = nil
+    var onPasteStickyNote: (() -> Void)? = nil
     let onSnapFeedback: (Bool) -> Void
 
     @GestureState private var isDragGestureActive = false
@@ -676,6 +677,15 @@ struct CustomPencilToolbar: View {
                     compactChip("Lined", isSelected: session.stickyNoteLined) {
                         session.stickyNoteLined.toggle()
                     }
+                    if let onPasteStickyNote {
+                        compactPillButton(
+                            title: "Paste",
+                            systemImage: "doc.on.clipboard",
+                            isSelected: false
+                        ) {
+                            onPasteStickyNote()
+                        }
+                    }
                     if let onInsertStickyNote {
                         compactPillButton(
                             title: "Add",
@@ -915,6 +925,16 @@ struct CustomPencilToolbar: View {
                     size: CGSize(width: 24, height: 24)
                 ) {
                     session.stickyNoteLined.toggle()
+                }
+                if let onPasteStickyNote {
+                    compactIconButton(
+                        systemName: "doc.on.clipboard",
+                        label: "Paste as Sticky Note",
+                        isSelected: false,
+                        size: CGSize(width: 24, height: 24)
+                    ) {
+                        onPasteStickyNote()
+                    }
                 }
                 if let onInsertStickyNote {
                     compactIconButton(
@@ -1470,7 +1490,36 @@ struct CustomPencilToolbar: View {
                 }
             }
 
-            Section("Style") {
+            Section("Collapsed Icon Size") {
+                HStack(spacing: 10) {
+                    ForEach([("S", 20.0), ("M", 28.0), ("L", 40.0), ("XL", 56.0)], id: \.0) { preset in
+                        Button {
+                            session.stickyNoteIconSize = preset.1
+                        } label: {
+                            Text(preset.0)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    abs(session.stickyNoteIconSize - preset.1) < 2.0 ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text("Icon Size")
+                        Spacer()
+                        Text("\(Int(session.stickyNoteIconSize.rounded())) pt").foregroundStyle(.secondary)
+                    }
+                    Slider(value: $bindableSession.stickyNoteIconSize, in: StickyNoteOverlay.collapsedIconSizeRange, step: 2)
+                }
+            }
+
+            Section("Style & Actions") {
                 Toggle("Ruled Lines", isOn: $bindableSession.stickyNoteLined)
                 if let onInsertStickyNote {
                     Button {
@@ -1480,14 +1529,22 @@ struct CustomPencilToolbar: View {
                         Label("Add Sticky Note to Page", systemImage: "plus.circle.fill")
                     }
                 }
-                Text("Tap anywhere on a page to place a sticky note. Drag its header or collapsed tab to move it freely, and tap the chevron to collapse or expand.")
+                if let onPasteStickyNote {
+                    Button {
+                        showStickyNotePopover = false
+                        onPasteStickyNote()
+                    } label: {
+                        Label("Paste Clipboard as Sticky Note", systemImage: "doc.on.clipboard")
+                    }
+                }
+                Text("Write with Apple Pencil, type text, paste screenshots, or attach photos/files inside any sticky note. Collapse to a resizable icon and drag freely.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .scrollContentBackground(.hidden)
         .background(StudioTheme.canvas)
-        .frame(width: 310, height: 340)
+        .frame(width: 320, height: 470)
     }
 
     private var tapePopover: some View {

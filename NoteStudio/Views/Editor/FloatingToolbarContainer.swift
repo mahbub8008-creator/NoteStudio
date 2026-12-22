@@ -106,6 +106,7 @@ struct FloatingToolbarContainer: View {
     var topInset: CGFloat = 6
     var topHorizontalClearance: CGFloat = 208
     var onInsertStickyNote: (() -> Void)? = nil
+    var onPasteStickyNote: (() -> Void)? = nil
     let onSnapFeedback: (Bool) -> Void
 
     @State private var toolbarSize: CGSize = CGSize(width: 396, height: 42)
@@ -209,6 +210,7 @@ struct FloatingToolbarContainer: View {
                         }
                     },
                     onInsertStickyNote: onInsertStickyNote,
+                    onPasteStickyNote: onPasteStickyNote,
                     onSnapFeedback: onSnapFeedback
                 )
                 .background(

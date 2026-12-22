@@ -596,7 +596,14 @@ final class NoteFileStore {
             item.id = newID
             return item
         }
-        payload.stickyNotes = payload.stickyNotes.map { var item = $0; item.id = UUID(); return item }
+        payload.stickyNotes = payload.stickyNotes.map { sticky in
+            var item = sticky
+            item.id = UUID()
+            item.inkStrokes = item.inkStrokes.map { var s = $0; s.id = UUID(); return s }
+            item.highlightStrokes = item.highlightStrokes.map { var h = $0; h.id = UUID(); return h }
+            item.images = item.images.map { var img = $0; img.id = UUID(); return img }
+            return item
+        }
         payload.images = payload.images.map { var item = $0; item.id = UUID(); return item }
         payload.stickers = payload.stickers.map { var item = $0; item.id = UUID(); return item }
         payload.tapeStrips = payload.tapeStrips.map { var item = $0; item.id = UUID(); return item }

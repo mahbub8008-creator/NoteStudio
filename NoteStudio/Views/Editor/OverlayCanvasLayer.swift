@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct OverlayCanvasLayer: View {
     let noteID: UUID
@@ -11,6 +12,9 @@ struct OverlayCanvasLayer: View {
     let tapePattern: TapePattern
     var stickyNoteColorHex: String = StickyNoteOverlay.defaultColorHex
     var stickyNoteLined: Bool = true
+    var stickyNoteIconSize: Double = StickyNoteOverlay.defaultCollapsedIconSize
+    var session: EditorSessionController? = nil
+    var settings: AppSettings = .shared
     let onChanged: () -> Void
 
     @State private var selectedOverlayID: UUID?
@@ -90,7 +94,8 @@ struct OverlayCanvasLayer: View {
                             body: "",
                             colorHex: stickyNoteColorHex,
                             isLined: stickyNoteLined,
-                            isCollapsed: false
+                            isCollapsed: false,
+                            collapsedIconSize: stickyNoteIconSize
                         )
                         payload.stickyNotes.append(sticky)
                         selectedOverlayID = sticky.id
@@ -253,12 +258,16 @@ struct OverlayCanvasLayer: View {
                 .allowsHitTesting(toolMode != .draw)
             }
 
-            // 5. Sticky Notes (always freely movable & collapsible, even in Draw mode)
+            // 5. Sticky Notes (always freely movable, collapsible to resizable icon, accepts ink/images/text/anything)
             ForEach($payload.stickyNotes) { $sticky in
                 StickyNoteOverlayView(
+                    noteID: noteID,
+                    pageID: pageID,
                     sticky: $sticky,
                     pageSize: pageSize,
                     isSelected: selectedOverlayID == sticky.id,
+                    session: session,
+                    settings: settings,
                     onSelect: { selectedOverlayID = sticky.id },
                     onCommit: onChanged,
                     onDelete: {
@@ -438,10 +447,19 @@ private struct StickyDogEarShape: Shape {
     }
 }
 
+private enum StickyInputMode {
+    case handwrite
+    case edit
+}
+
 private struct StickyNoteOverlayView: View {
+    let noteID: UUID
+    let pageID: UUID
     @Binding var sticky: StickyNoteOverlay
     let pageSize: CGSize
     let isSelected: Bool
+    let session: EditorSessionController?
+    let settings: AppSettings
     let onSelect: () -> Void
     let onCommit: () -> Void
     let onDelete: () -> Void
@@ -450,8 +468,16 @@ private struct StickyNoteOverlayView: View {
     @State private var isDragging: Bool = false
     @State private var liveSizeDelta: CGSize = .zero
     @State private var isResizing: Bool = false
+    @State private var liveIconSizeDelta: CGFloat = 0
+    @State private var isResizingIcon: Bool = false
+    @State private var pinchBaseIconSize: Double? = nil
+    @State private var inputMode: StickyInputMode = .handwrite
+    @State private var selectedImageID: UUID? = nil
+    @State private var isDropTargeted: Bool = false
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isBodyFocused: Bool
+
+    private let headerHeight: CGFloat = 34
 
     private var isLightPaper: Bool {
         UIColor(hex: sticky.colorHex).isLightColor
@@ -473,9 +499,19 @@ private struct StickyNoteOverlayView: View {
         isLightPaper ? Color.black.opacity(0.09) : Color.white.opacity(0.14)
     }
 
+    private var currentCollapsedSide: CGFloat {
+        let maxSide = max(
+            StickyNoteOverlay.collapsedIconSizeRange.lowerBound,
+            min(StickyNoteOverlay.collapsedIconSizeRange.upperBound, Double(min(pageSize.width, pageSize.height)))
+        )
+        let raw = sticky.collapsedIconSize + Double(liveIconSizeDelta)
+        return CGFloat(min(maxSide, max(StickyNoteOverlay.collapsedIconSizeRange.lowerBound, raw)))
+    }
+
     private var currentSize: CGSize {
         if sticky.isCollapsed {
-            return StickyNoteOverlay.collapsedSize
+            let side = currentCollapsedSide
+            return CGSize(width: side, height: side)
         }
         return StickyNoteOverlay.clampedSize(
             CGSize(
@@ -501,110 +537,167 @@ private struct StickyNoteOverlayView: View {
 
         Group {
             if sticky.isCollapsed {
-                collapsedChip(size: size)
+                collapsedIcon(side: size.width)
             } else {
                 expandedCard(size: size)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .scaleEffect(isDragging ? (sticky.isCollapsed ? 1.04 : 1.015) : 1.0)
+        .scaleEffect(isDragging ? (sticky.isCollapsed ? 1.08 : 1.015) : 1.0)
         .shadow(
-            color: Color.black.opacity(isDragging ? 0.24 : 0.15),
-            radius: isDragging ? 12 : 6,
+            color: Color.black.opacity(isDragging ? 0.26 : 0.16),
+            radius: isDragging ? 11 : 5,
             x: 0,
-            y: isDragging ? 6 : 3
+            y: isDragging ? 5 : 2.5
         )
         .position(x: origin.x + size.width * 0.5, y: origin.y + size.height * 0.5)
         .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isDragging)
+        .onDrop(of: [.image, .fileURL, .pdf, .plainText], isTargeted: $isDropTargeted) { providers in
+            handleDrop(providers: providers)
+        }
     }
 
-    private func collapsedChip(size: CGSize) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        return HStack(spacing: 6) {
-            Image(systemName: "note.text")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(primaryInk.opacity(0.8))
+    // MARK: - Collapsed Icon-Only View (Freely Movable + Resizable)
 
-            Text(sticky.collapsedDisplayTitle)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(primaryInk)
-                .lineLimit(1)
-                .truncationMode(.tail)
+    private func collapsedIcon(side: CGFloat) -> some View {
+        let cornerRadius = max(4, side * 0.22)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let iconPointSize = max(9, side * 0.48)
+        let foldSize = max(4, side * 0.24)
+        let showHighlight = isSelected || isDragging || isResizingIcon || isDropTargeted
 
-            Spacer(minLength: 2)
-
-            Image(systemName: "chevron.down")
-                .font(.system(size: 10.5, weight: .bold))
-                .foregroundStyle(primaryInk.opacity(0.68))
-        }
-        .padding(.horizontal, 10)
-        .frame(width: size.width, height: size.height)
-        .background(
+        return ZStack(alignment: .bottomTrailing) {
             ZStack {
                 shape.fill(Color(hex: sticky.colorHex))
-                StickyDogEarShape(foldSize: 8)
+                StickyDogEarShape(foldSize: foldSize)
                     .fill(headerBandTint)
                     .clipShape(shape)
+                Image(systemName: "note.text")
+                    .font(.system(size: iconPointSize, weight: .semibold))
+                    .foregroundStyle(primaryInk.opacity(0.84))
             }
-        )
-        .overlay(
-            shape.strokeBorder(
-                (isSelected || isDragging) ? StudioTheme.accent : primaryInk.opacity(0.20),
-                lineWidth: (isSelected || isDragging) ? 1.6 : 1
+            .frame(width: side, height: side)
+            .overlay(
+                shape.strokeBorder(
+                    showHighlight ? StudioTheme.accent : primaryInk.opacity(0.24),
+                    lineWidth: showHighlight ? 1.75 : 1
+                )
             )
-        )
-        .contentShape(shape)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .named("overlayPageCanvas"))
-                .onChanged { value in
-                    let dist = hypot(value.translation.width, value.translation.height)
-                    if !isDragging && dist >= 5 {
-                        isDragging = true
-                        onSelect()
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("overlayPageCanvas"))
+                    .onChanged { value in
+                        let dist = hypot(value.translation.width, value.translation.height)
+                        if !isDragging && dist >= 5 {
+                            isDragging = true
+                            onSelect()
+                        }
+                        if isDragging {
+                            liveDragOffset = value.translation
+                        }
                     }
-                    if isDragging {
-                        liveDragOffset = value.translation
+                    .onEnded { value in
+                        if isDragging {
+                            var updated = sticky
+                            updated.move(by: value.translation, within: pageSize)
+                            liveDragOffset = .zero
+                            isDragging = false
+                            sticky = updated
+                            onCommit()
+                        } else {
+                            toggleCollapse()
+                        }
                     }
-                }
-                .onEnded { value in
-                    if isDragging {
+            )
+            .simultaneousGesture(
+                MagnificationGesture()
+                    .onChanged { scale in
+                        if pinchBaseIconSize == nil {
+                            pinchBaseIconSize = sticky.collapsedIconSize
+                            isResizingIcon = true
+                            onSelect()
+                        }
+                        let base = pinchBaseIconSize ?? sticky.collapsedIconSize
+                        liveIconSizeDelta = CGFloat(base * Double(scale) - sticky.collapsedIconSize)
+                    }
+                    .onEnded { scale in
+                        let base = pinchBaseIconSize ?? sticky.collapsedIconSize
                         var updated = sticky
-                        updated.move(by: value.translation, within: pageSize)
-                        liveDragOffset = .zero
-                        isDragging = false
+                        updated.resizeCollapsedIcon(to: base * Double(scale), within: pageSize)
+                        pinchBaseIconSize = nil
+                        liveIconSizeDelta = 0
+                        isResizingIcon = false
                         sticky = updated
                         onCommit()
-                    } else {
-                        toggleCollapse()
                     }
+            )
+
+            // Corner resize handle when collapsed icon is selected
+            if isSelected || isResizingIcon {
+                ZStack {
+                    Color.clear
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                    Circle()
+                        .fill(StudioTheme.accent)
+                        .frame(width: 12, height: 12)
+                        .overlay(Circle().stroke(Color.white, lineWidth: 1.75))
+                        .shadow(color: .black.opacity(0.22), radius: 2, x: 0, y: 1)
                 }
-        )
+                .offset(x: 9, y: 9)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .named("overlayPageCanvas"))
+                        .onChanged { value in
+                            if !isResizingIcon {
+                                isResizingIcon = true
+                                onSelect()
+                            }
+                            liveIconSizeDelta = (value.translation.width + value.translation.height) * 0.5
+                        }
+                        .onEnded { value in
+                            let delta = (value.translation.width + value.translation.height) * 0.5
+                            var updated = sticky
+                            updated.resizeCollapsedIcon(to: sticky.collapsedIconSize + Double(delta), within: pageSize)
+                            liveIconSizeDelta = 0
+                            isResizingIcon = false
+                            sticky = updated
+                            onCommit()
+                        }
+                )
+                .accessibilityLabel("Resize Sticky Note Icon")
+            }
+        }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Collapsed sticky note: \(sticky.collapsedDisplayTitle)")
-        .accessibilityHint("Tap to expand or drag to move")
+        .accessibilityLabel("Sticky note icon: \(sticky.collapsedDisplayTitle)")
+        .accessibilityHint("Tap to open, drag to move, or pinch to resize icon")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Expand") {
             toggleCollapse()
         }
     }
 
+    // MARK: - Expanded Rich Multimedia Sticky Note Card
+
     private func expandedCard(size: CGSize) -> some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let bodySize = CGSize(width: size.width, height: max(40, size.height - headerHeight - 0.75))
+        let showHighlight = isSelected || isDragging || isResizing || isDropTargeted
+
         return ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 // Adhesive header strip (freely draggable)
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     Image(systemName: "circle.grid.2x3.fill")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(primaryInk.opacity(0.45))
-                        .frame(width: 22, height: 34)
+                        .frame(width: 20, height: headerHeight)
                         .contentShape(Rectangle())
                         .highPriorityGesture(expandedMoveGesture)
 
                     Group {
                         if isTitleFocused {
                             TextField("Title", text: $sticky.title)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(primaryInk)
                                 .focused($isTitleFocused)
                                 .submitLabel(.done)
@@ -612,11 +705,11 @@ private struct StickyNoteOverlayView: View {
                                 .onChange(of: sticky.title) { _, _ in onCommit() }
                         } else {
                             Text(sticky.title.isEmpty ? "Sticky Note" : sticky.title)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(sticky.title.isEmpty ? primaryInk.opacity(0.45) : primaryInk)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .frame(height: 34)
+                                .frame(height: headerHeight)
                                 .contentShape(Rectangle())
                                 .highPriorityGesture(
                                     DragGesture(minimumDistance: 0, coordinateSpace: .named("overlayPageCanvas"))
@@ -647,6 +740,81 @@ private struct StickyNoteOverlayView: View {
                         }
                     }
 
+                    // Toggle Handwrite vs Type/Arrange inside sticky note
+                    Button {
+                        onSelect()
+                        selectedImageID = nil
+                        if inputMode == .handwrite {
+                            inputMode = .edit
+                        } else {
+                            isBodyFocused = false
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            inputMode = .handwrite
+                        }
+                    } label: {
+                        Image(systemName: inputMode == .handwrite ? "pencil.tip" : "keyboard")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(inputMode == .handwrite ? StudioTheme.accent : primaryInk.opacity(0.80))
+                            .frame(width: 24, height: 24)
+                            .background(
+                                inputMode == .handwrite ? StudioTheme.accent.opacity(0.16) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 6)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(inputMode == .handwrite ? "Handwriting Mode (tap for Text)" : "Text & Media Mode (tap for Handwriting)")
+
+                    // Add Anything menu (Paste / Photos / Scan / File)
+                    Menu {
+                        Button {
+                            pasteClipboardIntoSticky()
+                        } label: {
+                            Label("Paste from Clipboard", systemImage: "doc.on.clipboard")
+                        }
+
+                        Button {
+                            StickyMediaController.shared.request(
+                                source: .photoLibrary,
+                                noteID: noteID,
+                                pageID: pageID,
+                                stickyID: sticky.id
+                            )
+                        } label: {
+                            Label("Photo Library", systemImage: "photo.on.rectangle")
+                        }
+
+                        Button {
+                            StickyMediaController.shared.request(
+                                source: .documentScanner,
+                                noteID: noteID,
+                                pageID: pageID,
+                                stickyID: sticky.id
+                            )
+                        } label: {
+                            Label("Scan with Camera", systemImage: "doc.viewfinder")
+                        }
+
+                        Button {
+                            StickyMediaController.shared.request(
+                                source: .fileImport,
+                                noteID: noteID,
+                                pageID: pageID,
+                                stickyID: sticky.id
+                            )
+                        } label: {
+                            Label("Import Image, PDF, or File", systemImage: "folder")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(primaryInk.opacity(0.80))
+                            .frame(width: 22, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Insert into Sticky Note")
+
+                    // Style & Options menu
                     Menu {
                         Section("Color") {
                             ForEach(StickyNoteOverlay.paletteOptions, id: \.hex) { option in
@@ -664,6 +832,39 @@ private struct StickyNoteOverlayView: View {
                             }
                         }
 
+                        Menu("Icon Size (\(Int(sticky.collapsedIconSize.rounded())) pt)") {
+                            ForEach([("Small (20 pt)", 20.0), ("Medium (28 pt)", 28.0), ("Large (40 pt)", 40.0), ("Extra Large (56 pt)", 56.0)], id: \.0) { preset in
+                                Button {
+                                    var updated = sticky
+                                    updated.resizeCollapsedIcon(to: preset.1, within: pageSize)
+                                    sticky = updated
+                                    onCommit()
+                                } label: {
+                                    Label(
+                                        preset.0,
+                                        systemImage: abs(sticky.collapsedIconSize - preset.1) < 2.0 ? "checkmark" : "square"
+                                    )
+                                }
+                            }
+                            Divider()
+                            Button {
+                                var updated = sticky
+                                updated.resizeCollapsedIcon(to: sticky.collapsedIconSize - 4, within: pageSize)
+                                sticky = updated
+                                onCommit()
+                            } label: {
+                                Label("Smaller", systemImage: "minus.magnifyingglass")
+                            }
+                            Button {
+                                var updated = sticky
+                                updated.resizeCollapsedIcon(to: sticky.collapsedIconSize + 4, within: pageSize)
+                                sticky = updated
+                                onCommit()
+                            } label: {
+                                Label("Larger", systemImage: "plus.magnifyingglass")
+                            }
+                        }
+
                         Button {
                             var updated = sticky
                             updated.isLined.toggle()
@@ -676,10 +877,35 @@ private struct StickyNoteOverlayView: View {
                             )
                         }
 
+                        if !sticky.inkStrokes.isEmpty || !sticky.highlightStrokes.isEmpty {
+                            Button {
+                                var updated = sticky
+                                if !updated.inkStrokes.isEmpty {
+                                    updated.inkStrokes.removeLast()
+                                } else if !updated.highlightStrokes.isEmpty {
+                                    updated.highlightStrokes.removeLast()
+                                }
+                                sticky = updated
+                                onCommit()
+                            } label: {
+                                Label("Undo Last Stroke", systemImage: "arrow.uturn.backward")
+                            }
+
+                            Button(role: .destructive) {
+                                var updated = sticky
+                                updated.inkStrokes.removeAll()
+                                updated.highlightStrokes.removeAll()
+                                sticky = updated
+                                onCommit()
+                            } label: {
+                                Label("Clear Handwriting", systemImage: "eraser")
+                            }
+                        }
+
                         Button {
                             toggleCollapse()
                         } label: {
-                            Label("Collapse Sticky Note", systemImage: "chevron.up")
+                            Label("Collapse to Icon", systemImage: "chevron.up")
                         }
 
                         Divider()
@@ -689,9 +915,9 @@ private struct StickyNoteOverlayView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(primaryInk.opacity(0.72))
-                            .frame(width: 24, height: 28)
+                            .frame(width: 22, height: 24)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Sticky Note Options")
@@ -699,16 +925,16 @@ private struct StickyNoteOverlayView: View {
                     Button(action: toggleCollapse) {
                         Image(systemName: "chevron.up")
                             .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(primaryInk.opacity(0.78))
-                            .frame(width: 24, height: 28)
+                            .foregroundStyle(primaryInk.opacity(0.80))
+                            .frame(width: 22, height: 24)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Collapse Sticky Note")
+                    .accessibilityLabel("Collapse Sticky Note to Icon")
                 }
                 .padding(.leading, 4)
-                .padding(.trailing, 6)
-                .frame(height: 34)
+                .padding(.trailing, 5)
+                .frame(height: headerHeight)
                 .background(
                     headerBandTint
                         .contentShape(Rectangle())
@@ -719,7 +945,7 @@ private struct StickyNoteOverlayView: View {
                     .fill(primaryInk.opacity(0.12))
                     .frame(height: 0.75)
 
-                // Body editor with optional ruled lines
+                // Multimedia Body Canvas: Ruled Lines -> Images -> Text -> Handwriting/Highlights
                 ZStack(alignment: .topLeading) {
                     if sticky.isLined {
                         Canvas { ctx, canvasSize in
@@ -735,35 +961,83 @@ private struct StickyNoteOverlayView: View {
                         .allowsHitTesting(false)
                     }
 
-                    if sticky.body.isEmpty {
-                        Text("Write a note...")
-                            .font(.system(size: 13))
-                            .foregroundStyle(secondaryInk.opacity(0.45))
+                    // Embedded movable/resizable images inside sticky note
+                    ForEach($sticky.images) { $img in
+                        StickyEmbeddedImageView(
+                            noteID: noteID,
+                            imageItem: $img,
+                            containerSize: bodySize,
+                            isSelected: selectedImageID == img.id && inputMode == .edit,
+                            isInteractive: inputMode == .edit,
+                            onSelect: {
+                                onSelect()
+                                selectedImageID = img.id
+                            },
+                            onCommit: onCommit,
+                            onDelete: {
+                                var updated = sticky
+                                updated.images.removeAll { $0.id == img.id }
+                                if selectedImageID == img.id {
+                                    selectedImageID = nil
+                                }
+                                sticky = updated
+                                onCommit()
+                            }
+                        )
+                    }
+
+                    // Placeholder hint when completely empty
+                    if !sticky.hasAnyContent {
+                        Text(inputMode == .handwrite ? "Write with Pencil, or tap + to add image/paste..." : "Type here, or tap + to add image/paste...")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(secondaryInk.opacity(0.42))
                             .padding(.horizontal, 11)
                             .padding(.top, 9)
                             .allowsHitTesting(false)
                     }
 
-                    TextEditor(text: $sticky.body)
-                        .font(.system(size: 13))
-                        .foregroundStyle(secondaryInk)
-                        .scrollContentBackground(.hidden)
-                        .focused($isBodyFocused)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .onChange(of: sticky.body) { _, _ in onCommit() }
-                        .onChange(of: isBodyFocused) { _, focused in
-                            if focused { onSelect() }
-                        }
+                    // Typed text layer (editable in .edit mode, visible beneath ink in .handwrite mode)
+                    if inputMode == .edit || !sticky.body.isEmpty {
+                        TextEditor(text: $sticky.body)
+                            .font(.system(size: 13))
+                            .foregroundStyle(secondaryInk)
+                            .scrollContentBackground(.hidden)
+                            .focused($isBodyFocused)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .allowsHitTesting(inputMode == .edit)
+                            .onChange(of: sticky.body) { _, _ in onCommit() }
+                            .onChange(of: isBodyFocused) { _, focused in
+                                if focused {
+                                    onSelect()
+                                    selectedImageID = nil
+                                }
+                            }
+                    }
+
+                    // Handwriting & Highlight vector ink layer
+                    StickyInkCanvasRepresentable(
+                        inkStrokes: $sticky.inkStrokes,
+                        highlightStrokes: $sticky.highlightStrokes,
+                        isDrawingActive: inputMode == .handwrite,
+                        isDarkPaper: !isLightPaper,
+                        toolConfig: StickyInkToolConfig(session: session, settings: settings),
+                        onActivate: onSelect,
+                        onCommit: onCommit
+                    )
+                    .frame(width: bodySize.width, height: bodySize.height)
+                    .allowsHitTesting(inputMode == .handwrite)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: bodySize.width, height: bodySize.height, alignment: .topLeading)
+                .coordinateSpace(name: "stickyBodyCanvas")
+                .clipped()
             }
             .background(Color(hex: sticky.colorHex))
             .clipShape(shape)
             .overlay(
                 shape.strokeBorder(
-                    (isSelected || isDragging || isResizing) ? StudioTheme.accent : primaryInk.opacity(0.18),
-                    lineWidth: (isSelected || isDragging || isResizing) ? 1.75 : 1
+                    showHighlight ? StudioTheme.accent : primaryInk.opacity(0.18),
+                    lineWidth: showHighlight ? 1.75 : 1
                 )
                 .allowsHitTesting(false)
             )
@@ -824,20 +1098,779 @@ private struct StickyNoteOverlayView: View {
     private func toggleCollapse() {
         isTitleFocused = false
         isBodyFocused = false
+        selectedImageID = nil
         liveDragOffset = .zero
         liveSizeDelta = .zero
+        liveIconSizeDelta = 0
         isDragging = false
         isResizing = false
+        isResizingIcon = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         var updated = sticky
         updated.toggleCollapsed(within: pageSize)
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
             sticky = updated
-            if !updated.isCollapsed {
-                onSelect()
-            }
+            onSelect()
         }
         onCommit()
+    }
+
+    private func pasteClipboardIntoSticky() {
+        guard let attachment = StickyMediaController.readClipboardAttachment() else { return }
+        applyAttachment(attachment)
+    }
+
+    private func applyAttachment(_ attachment: StickyAttachmentPayload) {
+        var updated = sticky
+        switch attachment {
+        case .image(let data, let ext):
+            guard let fileName = try? NoteFileStore.shared.saveImageData(data, noteID: noteID, preferredExtension: ext) else {
+                return
+            }
+            let imgSize = UIImage(data: data)?.size ?? CGSize(width: 200, height: 150)
+            let rect = updated.fittedImageRect(for: imgSize, headerHeight: headerHeight)
+            let newItem = ImageOverlay(frame: rect, mediaFileName: fileName)
+            updated.images.append(newItem)
+            selectedImageID = newItem.id
+        case .text(let text):
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return }
+            if updated.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                updated.body = clean
+            } else {
+                updated.body += "\n" + clean
+            }
+            inputMode = .edit
+        }
+        if updated.isCollapsed {
+            updated.toggleCollapsed(within: pageSize)
+        }
+        sticky = updated
+        onSelect()
+        onCommit()
+    }
+
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers {
+            if provider.canLoadObject(ofClass: UIImage.self) {
+                accepted = true
+                _ = provider.loadObject(ofClass: UIImage.self) { object, _ in
+                    guard let image = object as? UIImage,
+                          let data = image.pngData() ?? image.jpegData(compressionQuality: 0.9) else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            applyAttachment(.image(data, "png"))
+                        }
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
+                accepted = true
+                _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.pdf.identifier) { data, _ in
+                    guard let data else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            if let attachment = StickyMediaController.readAttachment(data: data, fileExtension: "pdf", fileName: "Dropped.pdf") {
+                                applyAttachment(attachment)
+                            }
+                        }
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                accepted = true
+                _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { url, _ in
+                    guard let url, let data = try? Data(contentsOf: url) else { return }
+                    let ext = url.pathExtension
+                    let name = url.lastPathComponent
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            if let attachment = StickyMediaController.readAttachment(data: data, fileExtension: ext, fileName: name) {
+                                applyAttachment(attachment)
+                            }
+                        }
+                    }
+                }
+            } else if provider.canLoadObject(ofClass: NSString.self) {
+                accepted = true
+                _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+                    guard let str = object as? String else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            applyAttachment(.text(str))
+                        }
+                    }
+                }
+            }
+        }
+        return accepted
+    }
+}
+
+private struct StickyEmbeddedImageView: View {
+    let noteID: UUID
+    @Binding var imageItem: ImageOverlay
+    let containerSize: CGSize
+    let isSelected: Bool
+    let isInteractive: Bool
+    let onSelect: () -> Void
+    let onCommit: () -> Void
+    let onDelete: () -> Void
+
+    @State private var dragOffset: CGSize = .zero
+    @State private var resizeDelta: CGSize = .zero
+
+    private var liveWidth: CGFloat {
+        max(36, min(max(36, containerSize.width - 8), CGFloat(imageItem.frame.width) + resizeDelta.width))
+    }
+
+    private var liveHeight: CGFloat {
+        max(28, min(max(28, containerSize.height - 8), CGFloat(imageItem.frame.height) + resizeDelta.height))
+    }
+
+    private var liveX: CGFloat {
+        let maxX = max(0, containerSize.width - liveWidth)
+        return min(max(0, CGFloat(imageItem.frame.x) + dragOffset.width), maxX)
+    }
+
+    private var liveY: CGFloat {
+        let maxY = max(0, containerSize.height - liveHeight)
+        return min(max(0, CGFloat(imageItem.frame.y) + dragOffset.height), maxY)
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if let uiImage = NoteFileStore.shared.loadImage(noteID: noteID, fileName: imageItem.mediaFileName) {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                } else {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.black.opacity(0.08))
+                        .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+                }
+            }
+            .frame(width: liveWidth, height: liveHeight)
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(isSelected ? StudioTheme.accent : Color.clear, lineWidth: 1.5)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard isInteractive else { return }
+                onSelect()
+            }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 3, coordinateSpace: .named("stickyBodyCanvas"))
+                    .onChanged { value in
+                        guard isInteractive else { return }
+                        if dragOffset == .zero { onSelect() }
+                        dragOffset = value.translation
+                    }
+                    .onEnded { value in
+                        guard isInteractive else { return }
+                        let maxX = max(0, containerSize.width - liveWidth)
+                        let maxY = max(0, containerSize.height - liveHeight)
+                        var updated = imageItem
+                        updated.frame.x = Double(min(max(0, CGFloat(imageItem.frame.x) + value.translation.width), maxX))
+                        updated.frame.y = Double(min(max(0, CGFloat(imageItem.frame.y) + value.translation.height), maxY))
+                        dragOffset = .zero
+                        imageItem = updated
+                        onCommit()
+                    }
+            )
+
+            if isSelected && isInteractive {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button(action: onDelete) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white, Color.red)
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: 6, y: -6)
+                    }
+                    Spacer()
+                }
+
+                Circle()
+                    .fill(StudioTheme.accent)
+                    .frame(width: 13, height: 13)
+                    .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                    .offset(x: 5, y: 5)
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named("stickyBodyCanvas"))
+                            .onChanged { value in
+                                resizeDelta = value.translation
+                            }
+                            .onEnded { value in
+                                var updated = imageItem
+                                updated.frame.width = Double(max(36, min(max(36, containerSize.width - 8), CGFloat(imageItem.frame.width) + value.translation.width)))
+                                updated.frame.height = Double(max(28, min(max(28, containerSize.height - 8), CGFloat(imageItem.frame.height) + value.translation.height)))
+                                resizeDelta = .zero
+                                imageItem = updated
+                                onCommit()
+                            }
+                    )
+            }
+        }
+        .frame(width: liveWidth, height: liveHeight)
+        .position(x: liveX + liveWidth * 0.5, y: liveY + liveHeight * 0.5)
+        .allowsHitTesting(isInteractive)
+    }
+}
+
+// MARK: - Sticky Note Custom Vector Pen, Highlighter & Eraser Canvas
+
+private struct StickyInkToolConfig: Equatable {
+    var activeTool: CustomCanvasTool = .pen
+    var penStyle: CustomPenStyle = .pen
+    var penColorHex: String = "#111827"
+    var penWidth: CGFloat = CGFloat(AppSettings.defaultPenWidthPt)
+    var penPressureSensitivity: Double = 0.65
+    var penStraightLineMode: Bool = false
+    var inkLineStyle: InkLineStyle = .solid
+    var stabilizationStrength: Double = 0.25
+    var highlighterColorHex: String = "#FFE600"
+    var highlighterWidth: CGFloat = 16.0
+    var highlighterOpacity: CGFloat = 0.42
+    var highlighterTipStyle: HighlightTipStyle = .rounded
+    var highlighterStraightLineMode: Bool = false
+    var eraserStyle: EraserStyle = .vector
+    var eraserTarget: EraserTarget = .all
+    var eraserWidth: CGFloat = 18.0
+    var pencilOnlyDrawing: Bool = true
+
+    init(session: EditorSessionController?, settings: AppSettings) {
+        self.pencilOnlyDrawing = settings.pencilOnlyDrawing
+        self.inkLineStyle = settings.inkLineStyle
+        self.stabilizationStrength = settings.stabilizationStrength
+        if let session {
+            if session.toolMode == .draw {
+                switch session.activeCanvasTool {
+                case .pen, .highlighter, .eraser:
+                    self.activeTool = session.activeCanvasTool
+                case .lasso, .laser:
+                    self.activeTool = .pen
+                }
+            } else {
+                self.activeTool = .pen
+            }
+            self.penStyle = session.penStyle
+            self.penColorHex = session.penColorHex
+            self.penWidth = session.penWidth
+            self.penPressureSensitivity = session.penPressureSensitivity
+            self.penStraightLineMode = session.penStraightLineMode
+            self.highlighterColorHex = session.highlighterColorHex
+            self.highlighterWidth = session.highlighterWidth
+            self.highlighterOpacity = session.highlighterOpacity
+            self.highlighterTipStyle = session.highlighterTipStyle
+            self.highlighterStraightLineMode = session.highlighterStraightLineMode
+            self.eraserStyle = session.eraserStyle
+            self.eraserTarget = session.eraserTarget
+            self.eraserWidth = session.eraserWidth
+        }
+    }
+}
+
+private struct StickyInkCanvasRepresentable: UIViewRepresentable {
+    @Binding var inkStrokes: [PenStroke]
+    @Binding var highlightStrokes: [HighlightStroke]
+    let isDrawingActive: Bool
+    let isDarkPaper: Bool
+    let toolConfig: StickyInkToolConfig
+    let onActivate: () -> Void
+    let onCommit: () -> Void
+
+    func makeUIView(context: Context) -> StickyInkCanvasUIView {
+        let view = StickyInkCanvasUIView()
+        view.onInkCommitted = { strokes in
+            inkStrokes = strokes
+            onCommit()
+        }
+        view.onHighlightsCommitted = { strokes in
+            highlightStrokes = strokes
+            onCommit()
+        }
+        view.onActivate = onActivate
+        sync(view)
+        return view
+    }
+
+    func updateUIView(_ uiView: StickyInkCanvasUIView, context: Context) {
+        uiView.onInkCommitted = { strokes in
+            inkStrokes = strokes
+            onCommit()
+        }
+        uiView.onHighlightsCommitted = { strokes in
+            highlightStrokes = strokes
+            onCommit()
+        }
+        uiView.onActivate = onActivate
+        sync(uiView)
+    }
+
+    private func sync(_ view: StickyInkCanvasUIView) {
+        view.syncStrokes(ink: inkStrokes, highlights: highlightStrokes, isDarkPaper: isDarkPaper)
+        view.configureTool(config: toolConfig, isDrawingActive: isDrawingActive)
+    }
+}
+
+private final class StickyInkCanvasUIView: UIView {
+    private let penCanvasView = CustomPenCanvasView()
+    private let highlightState = HighlighterRenderState()
+    private var highlighterHost: UIHostingController<HighlighterRenderView>?
+    private var drawGesture: StickyInkTouchGesture?
+
+    private var activeTool: CustomCanvasTool = .pen
+    private var penStyle: CustomPenStyle = .pen
+    private var penColorHex: String = "#111827"
+    private var penWidth: CGFloat = CGFloat(AppSettings.defaultPenWidthPt)
+    private var penPressureSensitivity: Double = 0.65
+    private var penStraightLineMode: Bool = false
+    private var inkLineStyle: InkLineStyle = .solid
+    private var stabilizationStrength: Double = 0.25
+
+    private var highlighterColorHex: String = "#FFE600"
+    private var highlighterWidth: CGFloat = 16.0
+    private var highlighterOpacity: CGFloat = 0.42
+    private var highlighterTipStyle: HighlightTipStyle = .rounded
+    private var highlighterStraightLineMode: Bool = false
+
+    private var eraserStyle: EraserStyle = .vector
+    private var eraserTarget: EraserTarget = .all
+    private var eraserWidth: CGFloat = 18.0
+    private var pencilOnlyDrawing: Bool = true
+    private var isActivelyDrawing: Bool = false
+
+    private var preEraseInk: [PenStroke] = []
+    private var preEraseHighlights: [HighlightStroke] = []
+    private var eraserTrail: [CGPoint] = []
+    private var highlightStartPoint: CGPoint = .zero
+    private var highlightRawPoints: [CGPoint] = []
+
+    var onInkCommitted: (([PenStroke]) -> Void)?
+    var onHighlightsCommitted: (([HighlightStroke]) -> Void)?
+    var onActivate: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        clipsToBounds = true
+
+        let host = UIHostingController(rootView: HighlighterRenderView(state: highlightState))
+        host.view.backgroundColor = .clear
+        host.view.isOpaque = false
+        host.view.isUserInteractionEnabled = false
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        self.highlighterHost = host
+
+        penCanvasView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host.view)
+        addSubview(penCanvasView)
+
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: topAnchor),
+            host.view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            host.view.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            penCanvasView.topAnchor.constraint(equalTo: topAnchor),
+            penCanvasView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            penCanvasView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            penCanvasView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+
+        let gesture = StickyInkTouchGesture(target: self, action: #selector(handleInkGesture(_:)))
+        gesture.cancelsTouchesInView = true
+        gesture.delaysTouchesBegan = false
+        gesture.delaysTouchesEnded = false
+        gesture.shouldAcceptTouch = { [weak self] touch in
+            guard let self else { return false }
+            if touch.type == .pencil { return true }
+            if self.pencilOnlyDrawing { return false }
+            guard touch.type == .direct else { return true }
+            let loc = touch.location(in: self)
+            return PalmTouchClassifier.evaluateDirectTouch(
+                sensitivity: AppSettings.shared.palmRejectionSensitivity,
+                location: loc,
+                startLocation: loc,
+                majorRadius: touch.majorRadius,
+                isStylusWriting: StylusActivityTracker.shared.isStylusWriting()
+            ) != .reject
+        }
+        addGestureRecognizer(gesture)
+        self.drawGesture = gesture
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func syncStrokes(ink: [PenStroke], highlights: [HighlightStroke], isDarkPaper: Bool) {
+        highlightState.isDarkPaper = isDarkPaper
+        guard !isActivelyDrawing else { return }
+        if penCanvasView.strokes != ink {
+            penCanvasView.setStrokes(ink)
+        }
+        if highlightState.strokes != highlights {
+            highlightState.strokes = highlights
+            highlightState.activeStroke = nil
+        }
+    }
+
+    func configureTool(config: StickyInkToolConfig, isDrawingActive: Bool) {
+        pencilOnlyDrawing = config.pencilOnlyDrawing
+        inkLineStyle = config.inkLineStyle
+        stabilizationStrength = config.stabilizationStrength
+        activeTool = config.activeTool
+        penStyle = config.penStyle
+        penColorHex = config.penColorHex
+        penWidth = config.penWidth
+        penPressureSensitivity = config.penPressureSensitivity
+        penStraightLineMode = config.penStraightLineMode
+        highlighterColorHex = config.highlighterColorHex
+        highlighterWidth = config.highlighterWidth
+        highlighterOpacity = config.highlighterOpacity
+        highlighterTipStyle = config.highlighterTipStyle
+        highlighterStraightLineMode = config.highlighterStraightLineMode
+        eraserStyle = config.eraserStyle
+        eraserTarget = config.eraserTarget
+        eraserWidth = config.eraserWidth
+
+        isUserInteractionEnabled = isDrawingActive
+        drawGesture?.isEnabled = isDrawingActive
+    }
+
+    private func makePenStroke(points: [PenPoint], isStraightLine: Bool) -> PenStroke {
+        PenStroke(
+            points: points,
+            colorHex: penColorHex,
+            width: Double(penWidth),
+            opacity: 1.0,
+            style: penStyle,
+            lineStyle: inkLineStyle,
+            pressureSensitivity: penPressureSensitivity,
+            isStraightLine: isStraightLine
+        )
+    }
+
+    @objc private func handleInkGesture(_ recognizer: StickyInkTouchGesture) {
+        switch activeTool {
+        case .highlighter:
+            handleHighlighter(recognizer)
+        case .eraser:
+            handleEraser(recognizer)
+        case .pen, .lasso, .laser:
+            handlePen(recognizer)
+        }
+    }
+
+    private func handlePen(_ recognizer: StickyInkTouchGesture) {
+        switch recognizer.state {
+        case .began:
+            isActivelyDrawing = true
+            onActivate?()
+            let initial = recognizer.sampleCurrentTouch(in: self)
+            recognizer.beginStroke(with: initial)
+            penCanvasView.setActiveStroke(makePenStroke(points: [initial], isStraightLine: penStraightLineMode))
+
+        case .changed:
+            let coalesced = recognizer.sampleCoalescedTouches(in: self)
+            let current = coalesced.last ?? recognizer.sampleCurrentTouch(in: self)
+            if penStraightLineMode {
+                let linePts = PenStrokeProcessor.straightenedPoints(from: recognizer.startSample, to: current, snapAxis: true)
+                penCanvasView.setActiveStroke(makePenStroke(points: linePts, isStraightLine: true))
+                return
+            }
+            for raw in coalesced {
+                let filtered: PenPoint
+                if let prev = recognizer.samples.last {
+                    filtered = PenStrokeProcessor.streamlinedPoint(raw: raw, previous: prev, strength: stabilizationStrength)
+                } else {
+                    filtered = raw
+                }
+                recognizer.appendFilteredSample(filtered)
+            }
+            penCanvasView.setActiveStroke(makePenStroke(points: recognizer.samples, isStraightLine: false))
+
+        case .ended:
+            isActivelyDrawing = false
+            let endSample = recognizer.sampleCurrentTouch(in: self)
+            let finalStroke: PenStroke
+            if penStraightLineMode {
+                let linePts = PenStrokeProcessor.straightenedPoints(from: recognizer.startSample, to: endSample, snapAxis: true)
+                finalStroke = makePenStroke(points: linePts, isStraightLine: true)
+            } else {
+                var raw = recognizer.samples
+                if let last = raw.last, hypot(endSample.x - last.x, endSample.y - last.y) >= 0.25 {
+                    raw.append(endSample)
+                }
+                let smoothed = PenStrokeProcessor.smoothFreehandPoints(raw, strength: stabilizationStrength)
+                finalStroke = makePenStroke(points: smoothed, isStraightLine: false)
+            }
+            guard !finalStroke.points.isEmpty else {
+                penCanvasView.setActiveStroke(nil)
+                return
+            }
+            penCanvasView.appendCommittedStroke(finalStroke)
+            onInkCommitted?(penCanvasView.strokes)
+
+        case .cancelled, .failed:
+            isActivelyDrawing = false
+            penCanvasView.setActiveStroke(nil)
+
+        default:
+            break
+        }
+    }
+
+    private func handleHighlighter(_ recognizer: StickyInkTouchGesture) {
+        let pt = recognizer.location(in: self)
+        switch recognizer.state {
+        case .began:
+            isActivelyDrawing = true
+            onActivate?()
+            highlightStartPoint = pt
+            highlightRawPoints = [pt]
+            highlightState.activeStroke = HighlightStroke(
+                points: [HighlightPoint(pt)],
+                colorHex: highlighterColorHex,
+                width: Double(highlighterWidth),
+                opacity: Double(highlighterOpacity),
+                tipStyle: highlighterTipStyle,
+                isStraightLine: highlighterStraightLineMode
+            )
+
+        case .changed:
+            if let last = highlightRawPoints.last, hypot(pt.x - last.x, pt.y - last.y) >= 2.0 {
+                highlightRawPoints.append(pt)
+            }
+            let pts: [HighlightPoint] = highlighterStraightLineMode
+                ? HighlightStrokeProcessor.straightenedPoints(from: highlightStartPoint, to: pt)
+                : highlightRawPoints.map(HighlightPoint.init)
+            highlightState.activeStroke = HighlightStroke(
+                points: pts,
+                colorHex: highlighterColorHex,
+                width: Double(highlighterWidth),
+                opacity: Double(highlighterOpacity),
+                tipStyle: highlighterTipStyle,
+                isStraightLine: highlighterStraightLineMode
+            )
+
+        case .ended:
+            isActivelyDrawing = false
+            let finalPts: [HighlightPoint] = highlighterStraightLineMode
+                ? HighlightStrokeProcessor.straightenedPoints(from: highlightStartPoint, to: pt)
+                : HighlightStrokeProcessor.smoothFreehandPoints(highlightRawPoints, passes: 2)
+            highlightState.activeStroke = nil
+            guard !finalPts.isEmpty else { return }
+            let stroke = HighlightStroke(
+                points: finalPts,
+                colorHex: highlighterColorHex,
+                width: Double(highlighterWidth),
+                opacity: Double(highlighterOpacity),
+                tipStyle: highlighterTipStyle,
+                isStraightLine: highlighterStraightLineMode
+            )
+            highlightState.strokes.append(stroke)
+            onHighlightsCommitted?(highlightState.strokes)
+
+        case .cancelled, .failed:
+            isActivelyDrawing = false
+            highlightState.activeStroke = nil
+
+        default:
+            break
+        }
+    }
+
+    private func handleEraser(_ recognizer: StickyInkTouchGesture) {
+        let radius = max(3.5, eraserWidth * 0.5)
+        let eraseInk = (eraserTarget != .highlighterOnly)
+        let eraseHL = (eraserTarget != .inkOnly)
+
+        switch recognizer.state {
+        case .began:
+            isActivelyDrawing = true
+            onActivate?()
+            preEraseInk = penCanvasView.strokes
+            preEraseHighlights = highlightState.strokes
+            eraserTrail = [recognizer.location(in: self)]
+            applyEraserPreview(radius: radius, eraseInk: eraseInk, eraseHL: eraseHL)
+
+        case .changed:
+            let pt = recognizer.location(in: self)
+            if let last = eraserTrail.last, hypot(pt.x - last.x, pt.y - last.y) >= 2.5 {
+                eraserTrail.append(pt)
+                applyEraserPreview(radius: radius, eraseInk: eraseInk, eraseHL: eraseHL)
+            }
+
+        case .ended:
+            isActivelyDrawing = false
+            let finalInk = eraseInk
+                ? PenStrokeProcessor.eraseStrokes(preEraseInk, along: eraserTrail, style: eraserStyle, eraserRadius: radius)
+                : preEraseInk
+            let finalHL = eraseHL
+                ? HighlightStrokeProcessor.eraseStrokes(preEraseHighlights, along: eraserTrail, style: eraserStyle, eraserRadius: radius)
+                : preEraseHighlights
+            if finalInk != preEraseInk {
+                penCanvasView.setStrokes(finalInk)
+                onInkCommitted?(finalInk)
+            }
+            if finalHL != preEraseHighlights {
+                highlightState.strokes = finalHL
+                onHighlightsCommitted?(finalHL)
+            }
+
+        case .cancelled, .failed:
+            isActivelyDrawing = false
+            penCanvasView.setStrokes(preEraseInk)
+            highlightState.strokes = preEraseHighlights
+
+        default:
+            break
+        }
+    }
+
+    private func applyEraserPreview(radius: CGFloat, eraseInk: Bool, eraseHL: Bool) {
+        if eraseInk {
+            let preview = PenStrokeProcessor.eraseStrokes(preEraseInk, along: eraserTrail, style: eraserStyle, eraserRadius: radius)
+            if preview != penCanvasView.strokes {
+                penCanvasView.setStrokes(preview)
+            }
+        }
+        if eraseHL {
+            let preview = HighlightStrokeProcessor.eraseStrokes(preEraseHighlights, along: eraserTrail, style: eraserStyle, eraserRadius: radius)
+            if preview != highlightState.strokes {
+                highlightState.strokes = preview
+            }
+        }
+    }
+}
+
+private final class StickyInkTouchGesture: UIGestureRecognizer {
+    var shouldAcceptTouch: ((UITouch) -> Bool)?
+    private(set) var startSample = PenPoint(x: 0, y: 0)
+    private(set) var samples: [PenPoint] = []
+
+    private var trackedTouch: UITouch?
+    private var latestCoalesced: [UITouch] = []
+    private var startTimestamp: TimeInterval = 0
+
+    func beginStroke(with initial: PenPoint) {
+        startSample = initial
+        samples = [initial]
+    }
+
+    func appendFilteredSample(_ point: PenPoint) {
+        if let last = samples.last {
+            if hypot(point.x - last.x, point.y - last.y) >= 0.35 {
+                samples.append(point)
+            }
+        } else {
+            samples.append(point)
+        }
+    }
+
+    func sampleCurrentTouch(in targetView: UIView) -> PenPoint {
+        guard let touch = trackedTouch else { return samples.last ?? startSample }
+        return makeSample(from: touch, in: targetView)
+    }
+
+    func sampleCoalescedTouches(in targetView: UIView) -> [PenPoint] {
+        latestCoalesced.map { makeSample(from: $0, in: targetView) }
+    }
+
+    private func makeSample(from touch: UITouch, in targetView: UIView) -> PenPoint {
+        let loc = touch.preciseLocation(in: targetView)
+        let isPencil = (touch.type == .pencil)
+        let pressure = PenStrokeProcessor.normalizedPressure(
+            force: touch.force,
+            maximumPossibleForce: touch.maximumPossibleForce,
+            isPencil: isPencil
+        )
+        let altitude = isPencil ? Double(touch.altitudeAngle) : (.pi / 2.0)
+        let azimuth = isPencil ? Double(touch.azimuthAngle(in: targetView)) : 0.0
+        let relTime = max(0.0, touch.timestamp - startTimestamp)
+        return PenPoint(loc, pressure: pressure, altitude: altitude, azimuth: azimuth, timestamp: relTime)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        if trackedTouch != nil {
+            if let tracked = trackedTouch, tracked.type != .pencil {
+                trackedTouch = nil
+                state = .cancelled
+            }
+            return
+        }
+        if let pencil = touches.first(where: { $0.type == .pencil }), shouldAcceptTouch?(pencil) ?? true {
+            StylusActivityTracker.shared.beginStylusTouch(source: self)
+            trackedTouch = pencil
+            startTimestamp = pencil.timestamp
+            latestCoalesced = event.coalescedTouches(for: pencil) ?? [pencil]
+            state = .began
+            return
+        }
+        guard let direct = touches.first(where: { shouldAcceptTouch?($0) ?? true }) else {
+            state = .failed
+            return
+        }
+        if (event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? 1) > 1 {
+            state = .failed
+            return
+        }
+        trackedTouch = direct
+        startTimestamp = direct.timestamp
+        latestCoalesced = event.coalescedTouches(for: direct) ?? [direct]
+        state = .began
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let tracked = trackedTouch, touches.contains(tracked) else { return }
+        if tracked.type == .pencil {
+            StylusActivityTracker.shared.recordStylusActivity(source: self)
+        }
+        latestCoalesced = event.coalescedTouches(for: tracked) ?? [tracked]
+        state = .changed
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        if let tracked = trackedTouch, touches.contains(tracked) {
+            latestCoalesced = event.coalescedTouches(for: tracked) ?? [tracked]
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
+            state = .ended
+            trackedTouch = nil
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        if let tracked = trackedTouch, touches.contains(tracked) {
+            latestCoalesced = []
+            if tracked.type == .pencil {
+                StylusActivityTracker.shared.endStylusTouch(source: self)
+            }
+            trackedTouch = nil
+            state = .cancelled
+        }
+    }
+
+    override func reset() {
+        super.reset()
+        trackedTouch = nil
+        latestCoalesced.removeAll(keepingCapacity: true)
+        samples.removeAll(keepingCapacity: true)
+        StylusActivityTracker.shared.endStylusTouch(source: self)
     }
 }
 

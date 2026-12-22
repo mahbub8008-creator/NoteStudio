@@ -1,7 +1,9 @@
 import Observation
+import PhotosUI
 import SwiftData
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 enum WorkspacePane: String, CaseIterable {
     case primary
@@ -223,6 +225,8 @@ final class PaneBridge {
 
     var insertTextBoxAction: (() -> Void)?
     var insertStickyNoteAction: (() -> Void)?
+    var pasteStickyNoteAction: (() -> Void)?
+    var attachToStickyNoteAction: ((UUID, UUID, StickyAttachmentPayload) -> Void)?
     var insertImageAction: ((Data, Bool) -> Void)?
     var insertSymbolStickerAction: ((String, String) -> Void)?
     var insertCustomStickerAction: ((Data) -> Void)?
@@ -257,6 +261,12 @@ struct MultiDocumentWorkspaceView: View {
     @State private var showLinksPanel = false
     @State private var linkController = LinkController.shared
     @State private var linkRequest: LinkRequest?
+    @State private var stickyMediaController = StickyMediaController.shared
+    @State private var activeStickyMediaRequest: StickyMediaRequest?
+    @State private var showStickyPhotoPicker = false
+    @State private var selectedStickyPhotoItem: PhotosPickerItem?
+    @State private var showStickyScanner = false
+    @State private var showStickyFileImporter = false
     @State private var shareItem: ShareURLItem?
     @State private var alertMessage: String?
     @State private var splitDragStartRatio: CGFloat?
@@ -309,7 +319,8 @@ struct MultiDocumentWorkspaceView: View {
                     session: session,
                     topInset: topRowInset,
                     topHorizontalClearance: (focusedNote?.kind == .pdf) ? 284 : 208,
-                    onInsertStickyNote: { focusedBridge.insertStickyNoteAction?() }
+                    onInsertStickyNote: { focusedBridge.insertStickyNoteAction?() },
+                    onPasteStickyNote: { focusedBridge.pasteStickyNoteAction?() }
                 ) { snapped in
                     if !snapped {
                         alertMessage = "Draw a highlight stroke or a line, circle, triangle, or rectangle first, then tap Snap Shape (or hold Apple Pencil briefly at the end of a stroke)."
@@ -361,6 +372,76 @@ struct MultiDocumentWorkspaceView: View {
         .sheet(item: $shareItem) { item in
             ActivityShareSheet(items: [item.url])
         }
+        .photosPicker(
+            isPresented: $showStickyPhotoPicker,
+            selection: $selectedStickyPhotoItem,
+            matching: .images
+        )
+        .background(
+            Color.clear
+                .sheet(isPresented: $showStickyScanner, onDismiss: {
+                    activeStickyMediaRequest = nil
+                }) {
+                    DocumentScannerSheet { images in
+                        guard let req = activeStickyMediaRequest else { return }
+                        for img in images {
+                            if let data = img.jpegData(compressionQuality: 0.88) {
+                                deliverStickyAttachment(.image(data, "jpg"), for: req)
+                            }
+                        }
+                        activeStickyMediaRequest = nil
+                    }
+                }
+        )
+        .fileImporter(
+            isPresented: $showStickyFileImporter,
+            allowedContentTypes: [.image, .pdf, .plainText, .rtf, .html, .item],
+            allowsMultipleSelection: false
+        ) { result in
+            defer { activeStickyMediaRequest = nil }
+            guard let req = activeStickyMediaRequest else { return }
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                if let attachment = StickyMediaController.readAttachment(from: url) {
+                    deliverStickyAttachment(attachment, for: req)
+                } else {
+                    alertMessage = "Could not read content from \(url.lastPathComponent)."
+                }
+            case .failure(let error):
+                alertMessage = error.localizedDescription
+            }
+        }
+        .onChange(of: stickyMediaController.pending) { _, request in
+            guard let request else { return }
+            stickyMediaController.clearPending()
+            activeStickyMediaRequest = request
+            switch request.source {
+            case .photoLibrary:
+                selectedStickyPhotoItem = nil
+                showStickyPhotoPicker = true
+            case .documentScanner:
+                showStickyScanner = true
+            case .fileImport:
+                showStickyFileImporter = true
+            }
+        }
+        .onChange(of: selectedStickyPhotoItem) { _, item in
+            guard let item, let req = activeStickyMediaRequest else { return }
+            selectedStickyPhotoItem = nil
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    await MainActor.run {
+                        deliverStickyAttachment(.image(data, "jpg"), for: req)
+                        activeStickyMediaRequest = nil
+                    }
+                } else {
+                    await MainActor.run {
+                        activeStickyMediaRequest = nil
+                    }
+                }
+            }
+        }
         .alert("NoteStudio", isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -398,6 +479,18 @@ struct MultiDocumentWorkspaceView: View {
 
     private func finishLinkRequest() {
         linkController.clearPending()
+    }
+
+    private func deliverStickyAttachment(_ attachment: StickyAttachmentPayload, for request: StickyMediaRequest) {
+        let targetBridge: PaneBridge
+        if focusedNote?.id == request.noteID {
+            targetBridge = focusedBridge
+        } else if secondaryNote?.id == request.noteID {
+            targetBridge = secondaryBridge
+        } else {
+            targetBridge = primaryBridge
+        }
+        targetBridge.attachToStickyNoteAction?(request.pageID, request.stickyID, attachment)
     }
 
     private func refreshLinkCatalog() {
@@ -991,6 +1084,7 @@ struct DocumentPaneView: View {
                         tapePattern: session.tapePattern,
                         stickyNoteColorHex: session.stickyNoteColorHex,
                         stickyNoteLined: session.stickyNoteLined,
+                        stickyNoteIconSize: session.stickyNoteIconSize,
                         overlaysByPage: $overlaysByPage,
                         currentPageIndex: $currentPageIndex,
                         zoomScale: $zoomScale,
@@ -1008,6 +1102,7 @@ struct DocumentPaneView: View {
                         tapePattern: session.tapePattern,
                         stickyNoteColorHex: session.stickyNoteColorHex,
                         stickyNoteLined: session.stickyNoteLined,
+                        stickyNoteIconSize: session.stickyNoteIconSize,
                         overlaysByPage: $overlaysByPage,
                         onPersistPageOverlays: persistOverlays(for:),
                         onPaneFocused: onFocused
@@ -1022,6 +1117,7 @@ struct DocumentPaneView: View {
                         tapePattern: session.tapePattern,
                         stickyNoteColorHex: session.stickyNoteColorHex,
                         stickyNoteLined: session.stickyNoteLined,
+                        stickyNoteIconSize: session.stickyNoteIconSize,
                         overlaysByPage: $overlaysByPage,
                         currentPageIndex: $currentPageIndex,
                         documentReloadToken: documentReloadToken,
@@ -1093,7 +1189,8 @@ struct DocumentPaneView: View {
         }
         .font(.caption)
         .foregroundStyle(StudioTheme.textPrimary)
-        .padding(.horizontal, 12)
+        .padding(.leading, 56)
+        .padding(.trailing, note.kind == .pdf ? 164 : 124)
         .padding(.vertical, 5)
         .background(StudioTheme.surfaceBase)
         .overlay(alignment: .bottom) {
@@ -1109,6 +1206,10 @@ struct DocumentPaneView: View {
         bridge.bookmarks = NoteFileStore.shared.loadBookmarks(for: note.id)
         bridge.insertTextBoxAction = { insertTextBoxCentered() }
         bridge.insertStickyNoteAction = { insertStickyNote() }
+        bridge.pasteStickyNoteAction = { pasteAsStickyNote() }
+        bridge.attachToStickyNoteAction = { pageID, stickyID, attachment in
+            attachToStickyNote(pageID: pageID, stickyID: stickyID, attachment: attachment)
+        }
         bridge.insertImageAction = { data, isSig in insertImage(data: data, isSignature: isSig) }
         bridge.insertSymbolStickerAction = { sym, hex in insertSymbolSticker(symbol: sym, tintHex: hex) }
         bridge.insertCustomStickerAction = { data in insertCustomSticker(data: data) }
@@ -1197,11 +1298,77 @@ struct DocumentPaneView: View {
                 body: "",
                 colorHex: session.stickyNoteColorHex,
                 isLined: session.stickyNoteLined,
-                isCollapsed: false
+                isCollapsed: false,
+                collapsedIconSize: session.stickyNoteIconSize
             )
         )
         overlaysByPage[activePageID] = payload
         persistOverlays(for: activePageID)
+    }
+
+    private func pasteAsStickyNote() {
+        guard let attachment = StickyMediaController.readClipboardAttachment() else {
+            onError("Clipboard is empty. Copy an image, screenshot, or text first.")
+            return
+        }
+        var payload = loadPayloadForActivePage()
+        let size = StickyNoteOverlay.defaultSize
+        let pageBounds = activePageSize()
+        let stagger = CGFloat((payload.stickyNotes.count % 5) * 24)
+        let origin = StickyNoteOverlay.clampedOrigin(
+            CGPoint(x: 84 + stagger, y: 120 + stagger),
+            size: size,
+            in: pageBounds
+        )
+        var sticky = StickyNoteOverlay(
+            frame: CodableRect(
+                x: Double(origin.x),
+                y: Double(origin.y),
+                width: Double(size.width),
+                height: Double(size.height)
+            ),
+            title: "Sticky Note",
+            body: "",
+            colorHex: session.stickyNoteColorHex,
+            isLined: session.stickyNoteLined,
+            isCollapsed: false,
+            collapsedIconSize: session.stickyNoteIconSize
+        )
+        applyAttachment(attachment, to: &sticky)
+        payload.stickyNotes.append(sticky)
+        overlaysByPage[activePageID] = payload
+        persistOverlays(for: activePageID)
+    }
+
+    private func attachToStickyNote(pageID: UUID, stickyID: UUID, attachment: StickyAttachmentPayload) {
+        var payload = overlaysByPage[pageID] ?? NoteFileStore.shared.loadOverlays(noteID: note.id, pageID: pageID)
+        guard let idx = payload.stickyNotes.firstIndex(where: { $0.id == stickyID }) else { return }
+        applyAttachment(attachment, to: &payload.stickyNotes[idx])
+        if payload.stickyNotes[idx].isCollapsed {
+            payload.stickyNotes[idx].toggleCollapsed(within: activePageSize())
+        }
+        overlaysByPage[pageID] = payload
+        persistOverlays(for: pageID)
+    }
+
+    private func applyAttachment(_ attachment: StickyAttachmentPayload, to sticky: inout StickyNoteOverlay) {
+        switch attachment {
+        case .image(let data, let ext):
+            guard let fileName = try? NoteFileStore.shared.saveImageData(data, noteID: note.id, preferredExtension: ext) else {
+                return
+            }
+            let imgSize = UIImage(data: data)?.size ?? CGSize(width: 200, height: 150)
+            let rect = sticky.fittedImageRect(for: imgSize)
+            sticky.images.append(ImageOverlay(frame: rect, mediaFileName: fileName))
+        case .text(let text):
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return }
+            if sticky.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                sticky.body = clean
+            } else {
+                sticky.body += "\n" + clean
+            }
+        }
     }
 
     private func insertImage(data: Data, isSignature: Bool) {

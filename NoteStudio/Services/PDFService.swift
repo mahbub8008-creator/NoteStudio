@@ -718,7 +718,7 @@ enum PDFService {
         }
 
         for sticky in overlays.stickyNotes {
-            drawStickyNote(sticky, context: cg)
+            drawStickyNote(sticky, noteID: noteID, store: store, context: cg)
         }
 
         for box in overlays.textBoxes {
@@ -798,7 +798,12 @@ enum PDFService {
         }
     }
 
-    private static func drawStickyNote(_ sticky: StickyNoteOverlay, context: CGContext) {
+    private static func drawStickyNote(
+        _ sticky: StickyNoteOverlay,
+        noteID: UUID,
+        store: NoteFileStore,
+        context: CGContext
+    ) {
         let paperColor = UIColor(hex: sticky.colorHex)
         let isLight = paperColor.isLightColor
         let primaryInk = isLight ? UIColor(hex: "#1E293B") : UIColor(hex: "#F8FAFC")
@@ -811,29 +816,37 @@ enum PDFService {
 
         if sticky.isCollapsed {
             let rect = sticky.displayRect
+            let side = min(rect.width, rect.height)
+            let cornerRadius = max(4, side * 0.22)
             context.saveGState()
-            let path = UIBezierPath(roundedRect: rect, cornerRadius: 9)
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius)
             paperColor.setFill()
             path.fill()
 
             context.saveGState()
             path.addClip()
-            drawStickyDogEar(in: rect, foldSize: 8, fillColor: headerTint, context: context)
+            drawStickyDogEar(in: rect, foldSize: max(4, side * 0.24), fillColor: headerTint, context: context)
             context.restoreGState()
 
-            primaryInk.withAlphaComponent(0.20).setStroke()
+            primaryInk.withAlphaComponent(0.24).setStroke()
             path.lineWidth = 1
             path.stroke()
 
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: primaryInk,
-                .paragraphStyle: truncatedStyle
-            ]
-            NSString(string: sticky.collapsedDisplayTitle).draw(
-                in: CGRect(x: rect.minX + 10, y: rect.minY + 9, width: max(0, rect.width - 20), height: 18),
-                withAttributes: titleAttrs
-            )
+            let symConfig = UIImage.SymbolConfiguration(pointSize: max(9, side * 0.48), weight: .semibold)
+            if let icon = UIImage(systemName: "note.text", withConfiguration: symConfig)?
+                .withTintColor(primaryInk.withAlphaComponent(0.84), renderingMode: .alwaysOriginal) {
+                let iconSize = icon.size
+                let maxDim = side * 0.58
+                let scale = min(1.0, maxDim / max(1, max(iconSize.width, iconSize.height)))
+                let drawSize = CGSize(width: iconSize.width * scale, height: iconSize.height * scale)
+                let drawRect = CGRect(
+                    x: rect.midX - drawSize.width * 0.5,
+                    y: rect.midY - drawSize.height * 0.5,
+                    width: drawSize.width,
+                    height: drawSize.height
+                )
+                icon.draw(in: drawRect)
+            }
             context.restoreGState()
             return
         }
@@ -869,6 +882,47 @@ enum PDFService {
             context.strokePath()
         }
 
+        let bodyRect = CGRect(
+            x: rect.minX,
+            y: rect.minY + headerHeight,
+            width: rect.width,
+            height: max(0, rect.height - headerHeight)
+        )
+        context.saveGState()
+        context.clip(to: bodyRect)
+        context.translateBy(x: bodyRect.minX, y: bodyRect.minY)
+
+        for imgOverlay in sticky.images {
+            if let uiImage = store.loadImage(noteID: noteID, fileName: imgOverlay.mediaFileName) {
+                let targetRect = aspectFitRect(imageSize: uiImage.size, inside: imgOverlay.frame.cgRect)
+                drawRotatedImage(uiImage, in: targetRect, degrees: imgOverlay.rotationDegrees, context: context)
+            }
+        }
+
+        if !sticky.body.isEmpty {
+            let bodyAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 12.5),
+                .foregroundColor: secondaryInk
+            ]
+            NSString(string: sticky.body).draw(
+                in: CGRect(x: 10, y: 6, width: max(0, bodyRect.width - 20), height: max(0, bodyRect.height - 14)),
+                withAttributes: bodyAttrs
+            )
+        }
+
+        if !sticky.highlightStrokes.isEmpty {
+            drawHighlights(sticky.highlightStrokes, in: context, isDarkPaper: !isLight)
+        }
+
+        if !sticky.inkStrokes.isEmpty {
+            PenStrokeProcessor.drawStrokes(
+                sticky.inkStrokes,
+                in: context,
+                clipBounds: CGRect(origin: .zero, size: bodyRect.size)
+            )
+        }
+        context.restoreGState()
+
         drawStickyDogEar(in: rect, foldSize: 15, fillColor: headerTint, context: context)
         context.restoreGState()
 
@@ -885,16 +939,17 @@ enum PDFService {
             in: CGRect(x: rect.minX + 10, y: rect.minY + 9, width: max(0, rect.width - 20), height: 18),
             withAttributes: titleAttrs
         )
-
-        let bodyAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 12.5),
-            .foregroundColor: secondaryInk
-        ]
-        NSString(string: sticky.body).draw(
-            in: CGRect(x: rect.minX + 10, y: rect.minY + headerHeight + 6, width: max(0, rect.width - 20), height: max(0, rect.height - headerHeight - 14)),
-            withAttributes: bodyAttrs
-        )
         context.restoreGState()
+    }
+
+    private static func aspectFitRect(imageSize: CGSize, inside box: CGRect) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, box.width > 0, box.height > 0 else {
+            return box
+        }
+        let scale = min(box.width / imageSize.width, box.height / imageSize.height)
+        let w = imageSize.width * scale
+        let h = imageSize.height * scale
+        return CGRect(x: box.midX - w * 0.5, y: box.midY - h * 0.5, width: w, height: h)
     }
 
     private static func drawStickyDogEar(in rect: CGRect, foldSize: CGFloat, fillColor: UIColor, context: CGContext) {

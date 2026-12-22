@@ -318,6 +318,10 @@ final class AppSettings {
         didSet { defaults.set(stickyNoteLined, forKey: Keys.stickyNoteLined) }
     }
 
+    var stickyNoteIconSize: Double {
+        didSet { defaults.set(StickyNoteOverlay.clampedCollapsedIconSize(stickyNoteIconSize), forKey: Keys.stickyNoteIconSize) }
+    }
+
     var notesThumbnailSize: ThumbnailSize {
         didSet { defaults.set(notesThumbnailSize.rawValue, forKey: Keys.notesThumbnailSize) }
     }
@@ -399,6 +403,7 @@ final class AppSettings {
         static let tapePattern = "settings.tapePattern"
         static let stickyNoteColorHex = "settings.stickyNoteColorHex"
         static let stickyNoteLined = "settings.stickyNoteLined"
+        static let stickyNoteIconSize = "settings.stickyNoteIconSize"
         static let notesThumbnailSize = "settings.notesThumbnailSize"
         static let pagesThumbnailSize = "settings.pagesThumbnailSize"
         static let googleDriveClientID = "settings.googleDriveClientID"
@@ -604,6 +609,12 @@ final class AppSettings {
         self.stickyNoteLined = defaults.object(forKey: Keys.stickyNoteLined) == nil
             ? true
             : defaults.bool(forKey: Keys.stickyNoteLined)
+        self.stickyNoteIconSize = AppSettings.loadDouble(
+            from: defaults,
+            key: Keys.stickyNoteIconSize,
+            default: StickyNoteOverlay.defaultCollapsedIconSize,
+            range: StickyNoteOverlay.collapsedIconSizeRange
+        )
 
         let notesThumbRaw = defaults.string(forKey: Keys.notesThumbnailSize) ?? ThumbnailSize.medium.rawValue
         self.notesThumbnailSize = ThumbnailSize(rawValue: notesThumbRaw) ?? .medium

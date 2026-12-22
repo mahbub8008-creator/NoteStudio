@@ -897,17 +897,35 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertEqual(sticky.frame.x, 0, accuracy: 0.01)
         XCTAssertEqual(sticky.frame.y, 800 - 184, accuracy: 0.01)
 
-        // Collapsing shrinks displayRect while preserving saved expanded size
+        // Collapsing shrinks displayRect to a square icon while preserving saved expanded size
         sticky.toggleCollapsed(within: pageSize)
         XCTAssertTrue(sticky.isCollapsed)
-        XCTAssertEqual(sticky.displayRect.size, StickyNoteOverlay.collapsedSize)
+        XCTAssertEqual(sticky.displayRect.size, CGSize(width: StickyNoteOverlay.defaultCollapsedIconSize, height: StickyNoteOverlay.defaultCollapsedIconSize))
         XCTAssertEqual(sticky.frame.width, 220, accuracy: 0.01)
         XCTAssertEqual(sticky.frame.height, 184, accuracy: 0.01)
 
-        // Collapsed sticky note can be dragged right up to the far margin
+        // Collapsed icon is freely resizable (clamped to 16...96 pt)
+        sticky.resizeCollapsedIcon(to: 48, within: pageSize)
+        XCTAssertEqual(sticky.collapsedIconSize, 48, accuracy: 0.01)
+        XCTAssertEqual(sticky.displayRect.size, CGSize(width: 48, height: 48))
+
+        sticky.resizeCollapsedIcon(to: 4, within: pageSize)
+        XCTAssertEqual(sticky.collapsedIconSize, StickyNoteOverlay.collapsedIconSizeRange.lowerBound, accuracy: 0.01)
+
+        sticky.resizeCollapsedIcon(to: 200, within: pageSize)
+        XCTAssertEqual(sticky.collapsedIconSize, StickyNoteOverlay.collapsedIconSizeRange.upperBound, accuracy: 0.01)
+
+        sticky.resizeCollapsedIcon(to: 28, within: pageSize)
+
+        // Collapsed sticky note icon can be dragged right up to the far margin
         sticky.move(by: CGSize(width: 600, height: 400), within: pageSize)
-        XCTAssertEqual(sticky.frame.x, Double(pageSize.width - StickyNoteOverlay.collapsedSize.width), accuracy: 0.01)
-        XCTAssertEqual(sticky.frame.y, Double(pageSize.height - StickyNoteOverlay.collapsedSize.height), accuracy: 0.01)
+        XCTAssertEqual(sticky.frame.x, Double(pageSize.width) - 28, accuracy: 0.01)
+        XCTAssertEqual(sticky.frame.y, Double(pageSize.height) - 28, accuracy: 0.01)
+
+        // Growing collapsed icon while at far margin keeps it inside page bounds
+        sticky.resizeCollapsedIcon(to: 52, within: pageSize)
+        XCTAssertEqual(sticky.frame.x, Double(pageSize.width) - 52, accuracy: 0.01)
+        XCTAssertEqual(sticky.frame.y, Double(pageSize.height) - 52, accuracy: 0.01)
 
         // Expanding from the far edge nudges back inside page bounds cleanly
         sticky.toggleCollapsed(within: pageSize)
@@ -915,10 +933,15 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         XCTAssertEqual(sticky.frame.x, Double(pageSize.width) - 220, accuracy: 0.01)
         XCTAssertEqual(sticky.frame.y, Double(pageSize.height) - 184, accuracy: 0.01)
 
-        // Resizing respects minimum size and page bounds
+        // Resizing expanded card respects minimum size and page bounds
         sticky.resize(by: CGSize(width: -150, height: -150), within: pageSize)
         XCTAssertEqual(sticky.frame.width, Double(StickyNoteOverlay.minExpandedSize.width), accuracy: 0.01)
         XCTAssertEqual(sticky.frame.height, Double(StickyNoteOverlay.minExpandedSize.height), accuracy: 0.01)
+
+        // Embedded image auto-fit keeps aspect ratio inside sticky body
+        let fitRect = sticky.fittedImageRect(for: CGSize(width: 800, height: 400))
+        XCTAssertLessThanOrEqual(fitRect.width, sticky.frame.width - 16 + 0.01)
+        XCTAssertGreaterThan(fitRect.width, fitRect.height)
 
         // Collapsed display title falls back from title -> first body line -> default
         XCTAssertEqual(sticky.collapsedDisplayTitle, "Formulas")
@@ -927,7 +950,7 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         sticky.body = "\n  "
         XCTAssertEqual(sticky.collapsedDisplayTitle, "Sticky Note")
 
-        // PDF container detects sticky note hits in draw mode and tightens bounds when collapsed
+        // PDF container detects sticky note hits in draw mode (including collapsed icon + corner resize handle)
         let container = PDFPageOverlayContainer(pageID: UUID(), pageSize: pageSize)
         let expandedSticky = StickyNoteOverlay(
             frame: CodableRect(x: 40, y: 40, width: 200, height: 160),
@@ -948,6 +971,7 @@ final class WorkspaceAndToolbarTests: XCTestCase {
 
         var collapsedSticky = expandedSticky
         collapsedSticky.isCollapsed = true
+        collapsedSticky.collapsedIconSize = 28
         container.updateOverlayPayload(
             PageOverlaysPayload(stickyNotes: [collapsedSticky]),
             noteID: UUID(),
@@ -956,10 +980,30 @@ final class WorkspaceAndToolbarTests: XCTestCase {
             tapePattern: .striped,
             onPayloadChange: { _ in }
         )
-        XCTAssertTrue(container.containsStickyNote(at: CGPoint(x: 80, y: 55)))
-        XCTAssertFalse(container.containsStickyNote(at: CGPoint(x: 120, y: 150)))
+        XCTAssertTrue(container.containsStickyNote(at: CGPoint(x: 54, y: 54)))
+        XCTAssertTrue(container.containsStickyNote(at: CGPoint(x: 74, y: 74)))
+        XCTAssertFalse(container.containsStickyNote(at: CGPoint(x: 160, y: 160)))
 
-        // Sticky note tool mode & style defaults persist across restart
+        // Sticky media attachment loader handles images, PDFs, and text
+        let sampleImg = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).image { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+        }
+        let imgData = try XCTUnwrap(sampleImg.pngData())
+        if case .image(let outData, let ext) = StickyMediaController.readAttachment(data: imgData, fileExtension: "png", fileName: "fig.png") {
+            XCTAssertFalse(outData.isEmpty)
+            XCTAssertEqual(ext, "png")
+        } else {
+            XCTFail("Expected image attachment for PNG data")
+        }
+
+        if case .text(let parsed) = StickyMediaController.readAttachment(data: Data("Diagnosis: RA".utf8), fileExtension: "txt", fileName: "note.txt") {
+            XCTAssertEqual(parsed, "Diagnosis: RA")
+        } else {
+            XCTFail("Expected text attachment for TXT data")
+        }
+
+        // Sticky note tool mode & style defaults (including icon size) persist across restart
         let suiteName = "NoteStudioTests.StickyPersist.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -968,11 +1012,13 @@ final class WorkspaceAndToolbarTests: XCTestCase {
         session1.selectMode(.stickyNote)
         session1.stickyNoteColorHex = "#CDE8FF"
         session1.stickyNoteLined = false
+        session1.stickyNoteIconSize = 44
 
         let session2 = EditorSessionController(settings: AppSettings(defaults: defaults))
         XCTAssertEqual(session2.toolMode, .stickyNote)
         XCTAssertEqual(session2.stickyNoteColorHex, "#CDE8FF")
         XCTAssertFalse(session2.stickyNoteLined)
+        XCTAssertEqual(session2.stickyNoteIconSize, 44, accuracy: 0.01)
     }
 
     private func sampleRGB(in cgImage: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
