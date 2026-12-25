@@ -18,8 +18,17 @@ jobs:
       - name: Install XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+            unzip -qo "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-pkg"
+            sudo mkdir -p /usr/local/bin /usr/local/share
+            sudo cp "$RUNNER_TEMP/xcodegen-pkg/xcodegen/bin/xcodegen" /usr/local/bin/xcodegen
+            sudo rm -rf /usr/local/share/xcodegen
+            sudo cp -R "$RUNNER_TEMP/xcodegen-pkg/xcodegen/share/xcodegen" /usr/local/share/xcodegen
+            sudo chmod +x /usr/local/bin/xcodegen
+            echo "/usr/local/bin" >> "$GITHUB_PATH"
+            export PATH="/usr/local/bin:$PATH"
           fi
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -56,10 +65,11 @@ jobs:
 
       - name: Run unit tests on Simulator
         run: |
+          SIM_ARCH="$(uname -m)"
           xcodebuild test \
             -project NoteStudio.xcodeproj \
             -scheme NoteStudio \
-            -destination "platform=iOS Simulator,arch=arm64,id=${{ steps.sim.outputs.udid }}" \
+            -destination "platform=iOS Simulator,arch=${SIM_ARCH},id=${{ steps.sim.outputs.udid }}" \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Build unsigned arm64 iOS app
